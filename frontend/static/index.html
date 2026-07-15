@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Analytics</title>
+  <link rel="stylesheet" href="/static/style.css?v=3">
+</head>
+<body>
+  <header>
+    <h1>Video Analytics</h1>
+    <nav>
+      <a href="/" class="active">Player</a>
+      <a href="#">Models</a>
+      <a href="#">Benchmark</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="source-section">
+      <h2>Source</h2>
+      <div class="source-form">
+        <input type="text" id="source-uri" placeholder="Video file path, RTSP URL, or webcam index (0)" value="0">
+        <button id="connect-btn">Connect</button>
+        <button id="disconnect-btn" disabled>Disconnect</button>
+      </div>
+      <div id="status" class="status-info"></div>
+    </section>
+
+    <section id="resize-section" class="hidden">
+      <h2>Processing</h2>
+      <div class="resize-row">
+        <select id="resize-mode">
+          <option value="off">Original</option>
+          <option value="preset">Preset</option>
+          <option value="ar">Aspect Ratio</option>
+          <option value="custom">Custom</option>
+        </select>
+        <select id="resize-preset" class="hidden">
+          <option value="640x640">640×640</option>
+          <option value="1280x720">1280×720</option>
+          <option value="1920x1080">1920×1080</option>
+        </select>
+        <select id="resize-ar" class="hidden">
+          <option value="16:9">16:9</option>
+          <option value="4:3">4:3</option>
+          <option value="3:4">3:4</option>
+          <option value="1:1">1:1</option>
+          <option value="9:16">9:16</option>
+        </select>
+        <div id="resize-custom" class="hidden">
+          <input type="number" id="resize-width" placeholder="Width" min="160" max="3840" value="640">
+          <span class="resize-sep">×</span>
+          <input type="number" id="resize-height" placeholder="Height" min="160" max="3840" value="480">
+        </div>
+        <button id="apply-resize-btn">Apply</button>
+      </div>
+    </section>
+
+    <section id="player-section" class="hidden">
+      <div id="video-container">
+        <img id="video-feed" alt="Video stream">
+        <div id="stream-overlay" class="hidden">Stream ended</div>
+      </div>
+      <div id="controls">
+        <div class="controls-row">
+          <button id="play-btn" class="icon-btn" title="Play/Pause">&#9654;</button>
+          <span id="time-current">00:00</span>
+          <div class="timeline-wrapper">
+            <input type="range" id="timeline" min="0" max="1000" value="0">
+          </div>
+          <span id="time-total">00:00</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="model-section" class="hidden">
+      <h2>Model</h2>
+      <div class="model-row">
+        <select id="model-select">
+          <option value="">Select a model...</option>
+        </select>
+        <button id="load-model-btn">Load</button>
+        <button id="unload-model-btn" disabled>Unload</button>
+        <button id="delete-model-btn" class="btn-danger" disabled>Delete</button>
+        <span id="model-status"></span>
+      </div>
+    </section>
+
+    <section id="stats-section" class="hidden">
+      <h2>Stats</h2>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-label">Source FPS</span>
+          <span class="stat-value" id="stat-fps">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Display FPS</span>
+          <span class="stat-value" id="stat-display-fps">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Latency</span>
+          <span class="stat-value" id="stat-latency">--</span>
+          <span class="stat-unit">ms</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Frame</span>
+          <span class="stat-value" id="stat-frames">0</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Position</span>
+          <span class="stat-value" id="stat-position">--</span>
+          <span class="stat-unit">s</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>
