@@ -41,6 +41,16 @@ class ModelRegistry:
         return instance
 
     @classmethod
+    def get(cls, model_id: str) -> Optional[BaseModelProvider]:
+        return cls._loaded.get(model_id)
+
+    @classmethod
+    def get_first_loaded(cls) -> Optional[tuple[str, BaseModelProvider]]:
+        for mid, inst in cls._loaded.items():
+            return mid, inst
+        return None
+
+    @classmethod
     async def unload(cls, model_id: str) -> None:
         instance = cls._loaded.pop(model_id, None)
         if instance is not None:

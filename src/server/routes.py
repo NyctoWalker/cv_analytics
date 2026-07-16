@@ -4,16 +4,18 @@ from collections import deque
 from typing import Optional
 
 import cv2
+import numpy as np
 from fastapi import APIRouter, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.models.registry import ModelRegistry
+from src.pipeline.sync import SyncEngine
 from src.server.state import resize_config as server_resize_config
 from src.utils.resize import ResizeConfig
 
 router = APIRouter()
 
-# live stats per source — updated by MJPEG generators, read by WS broadcaster
 stream_stats: dict[str, dict] = {}
 
 
@@ -90,6 +92,16 @@ async def source_info(source: str = Query(...)):
         src.release()
 
 
+def _draw_detections(frame: np.ndarray, detections) -> None:
+    for det in detections:
+        x1, y1, x2, y2 = [int(v) for v in det.bbox]
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        label = f"{det.class_name} {det.confidence:.2f}"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        cv2.rectangle(frame, (x1, y1 - th - 4), (x1 + tw + 4, y1), (0, 255, 0), -1)
+        cv2.putText(frame, label, (x1 + 2, y1 - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+
+
 @router.get("/api/stream")
 async def video_stream(
     source: str = Query(...),
@@ -100,66 +112,71 @@ async def video_stream(
 ):
     from src.video.source import VideoSource
 
-    resize_cfg = ResizeConfig.from_params(resize, rw, rh)
-
     src = VideoSource(source)
     src.open()
 
     if seek is not None and not src.is_live:
         src.seek(seek)
 
-    seek_offset = seek if seek is not None and not src.is_live else 0.0
-    frame_number = 0
-    fps = src.fps
+    resize_cfg = ResizeConfig.from_params(resize, rw, rh)
+    server_resize_config.mode = resize_cfg.mode
+    server_resize_config.width = resize_cfg.width
+    server_resize_config.height = resize_cfg.height
 
-    stats = stream_stats[source] = {"fps": 0.0, "latency_ms": 0.0, "frame_count": 0, "position_sec": 0.0}
+    loaded = ModelRegistry.get_first_loaded()
+    model = loaded[1] if loaded else None
+
+    engine = SyncEngine()
+    await engine.start(src, model)
+
+    queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
+
+    stats = stream_stats[source] = {
+        "source": source,
+        "fps": 0.0, "display_fps": 0, "latency_ms": 0.0, "frame_count": 0,
+        "position_sec": 0.0, "inference_time_ms": 0.0, "detections": 0,
+    }
+
+    def on_frame(fr):
+        frame = fr.frame
+        if frame is None:
+            return
+        if fr.inference is not None and fr.inference.detections:
+            _draw_detections(frame, fr.inference.detections)
+            stats["detections"] = len(fr.inference.detections)
+        else:
+            stats["detections"] = 0
+        ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ret:
+            try:
+                queue.put_nowait(jpeg.tobytes())
+            except asyncio.QueueFull:
+                pass
+
+        es = engine.stats()
+        stats["fps"] = round(es.source_fps, 1)
+        stats["display_fps"] = es.display_fps
+        stats["latency_ms"] = round(es.latency_ms, 1)
+        stats["frame_count"] = es.frames_processed
+        stats["position_sec"] = round(es.position_sec, 1)
+        stats["inference_time_ms"] = round(es.inference_time_ms, 1)
+
+    engine.subscribe(on_frame)
+    run_task = asyncio.create_task(engine.run())
 
     async def generate():
-        nonlocal frame_number
-        failed_reads = 0
-        frame_times: deque[float] = deque(maxlen=300)
         try:
             while True:
-                t0 = time.perf_counter()
-                frame = src.read()
-                if frame is None:
-                    if src.is_live:
-                        failed_reads += 1
-                        if failed_reads > 30:
-                            break
-                        await asyncio.sleep(0.1)
-                        continue
-                    break
-                failed_reads = 0
-
-                frame = resize_cfg.apply(frame)
-                ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                if not ret:
-                    continue
-
-                elapsed = (time.perf_counter() - t0) * 1000
-                frame_number += 1
-
-                now = time.perf_counter()
-                frame_times.append(now)
-                cutoff = now - 1.0
-                display_fps = sum(1 for t in frame_times if t > cutoff)
-
-                pos_sec = 0.0 if src.is_live else (src.position_sec or seek_offset + frame_number / fps)
-
-                stats["source"] = source
-                stats["fps"] = round(fps, 1)
-                stats["display_fps"] = display_fps
-                stats["latency_ms"] = round(elapsed, 1)
-                stats["frame_count"] = round(pos_sec * fps) if fps else frame_number
-                stats["position_sec"] = round(pos_sec, 1)
-
-                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg.tobytes() + b"\r\n"
+                jpeg = await queue.get()
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             pass
         finally:
-            src.release()
+            await engine.stop()
+            await run_task
+            if source in stream_stats:
+                del stream_stats[source]
 
     return StreamingResponse(
         generate(),

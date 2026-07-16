@@ -29,6 +29,8 @@ const statDisplayFps = $('stat-display-fps');
 const statLatency = $('stat-latency');
 const statFrames = $('stat-frames');
 const statPosition = $('stat-position');
+const statInference = $('stat-inference');
+const statDetections = $('stat-detections');
 
 // ---- connect / disconnect ----
 
@@ -203,6 +205,8 @@ function updateStats(msg) {
   statFrames.textContent = msg.frame_count || msg.frames || 0;
   const pos = msg.position_sec || 0;
   statPosition.textContent = pos.toFixed(1);
+  statInference.textContent = msg.inference_time_ms != null ? Number(msg.inference_time_ms).toFixed(0) : '--';
+  statDetections.textContent = msg.detections != null ? msg.detections : 0;
   if (!isLive && !timeline.disabled && !seeking) {
     timeline.value = Math.min(pos, Number(timeline.max));
     timeCurrent.textContent = formatTime(pos);
@@ -265,8 +269,15 @@ function populateModelSelect(available, loaded) {
       opt.value = m.id;
       const sizeLabel = m.params_m < 10 ? m.params_m.toFixed(1) : m.params_m.toFixed(0);
       const weightStr = m.size_mb != null ? `, ${m.size_mb} MB` : '';
-      opt.textContent = `${m.id}  (${sizeLabel}M params${weightStr})`;
-      if (loaded.some(l => l.id === m.id)) opt.disabled = true;
+      let label = `${m.id}  (${sizeLabel}M params${weightStr})`;
+      if (loaded.some(l => l.id === m.id)) {
+        label += ' [active]';
+        opt.style.fontWeight = 'bold';
+      }
+      if (m.size_mb != null) {
+        opt.style.color = '#4caf50';
+      }
+      opt.textContent = label;
       optgroup.appendChild(opt);
     }
     sel.appendChild(optgroup);
@@ -279,12 +290,14 @@ function updateModelStatus(loaded) {
   const unloadBtn = document.getElementById('unload-model-btn');
   if (loaded.length === 0) {
     statusEl.textContent = '';
+    loadBtn.textContent = 'Load';
     loadBtn.disabled = false;
     unloadBtn.disabled = true;
   } else {
     const active = loaded[0];
     statusEl.textContent = `${active.id} (${active.task})`;
-    loadBtn.disabled = true;
+    loadBtn.textContent = 'Switch';
+    loadBtn.disabled = false;
     unloadBtn.disabled = false;
   }
 }
@@ -298,6 +311,17 @@ document.getElementById('load-model-btn').addEventListener('click', async () => 
   loadBtn.disabled = true;
   statusEl.textContent = 'Loading...';
   try {
+    const listResp = await fetch('/api/models/list');
+    const listData = await listResp.json();
+    for (const loaded of listData.loaded) {
+      if (loaded.id !== modelId) {
+        await fetch('/api/models/unload', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({model_id: loaded.id}),
+        });
+      }
+    }
     const resp = await fetch('/api/models/load', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
