@@ -31,6 +31,15 @@ const statFrames = $('stat-frames');
 const statPosition = $('stat-position');
 const statInference = $('stat-inference');
 const statDetections = $('stat-detections');
+const filterSection = $('filter-section');
+const filterTaskType = $('filter-task-type');
+const filterList = $('filter-list');
+const filterSelectAll = $('filter-select-all');
+const filterDeselectAll = $('filter-deselect-all');
+const filterNmsIou = $('filter-nms-iou');
+const filterNmsIouValue = $('filter-nms-iou-value');
+const filterNmsConf = $('filter-nms-conf');
+const filterNmsConfValue = $('filter-nms-conf-value');
 
 // ---- connect / disconnect ----
 
@@ -85,11 +94,30 @@ function disconnectFromSource() {
   document.getElementById('resize-section').classList.add('hidden');
   disconnectBtn.disabled = true;
   setStatus('Disconnected');
+  // Unload any loaded model on disconnect
+  (async () => {
+    try {
+      const resp = await fetch('/api/models/list');
+      if (resp.ok) {
+        const data = await resp.json();
+        for (const loaded of data.loaded) {
+          await fetch('/api/models/unload', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({model_id: loaded.id}),
+          });
+        }
+      }
+    } catch (_) {}
+  })();
   const ms = document.getElementById('model-select');
   ms.innerHTML = '<option value="">Select a model...</option>';
   document.getElementById('model-status').textContent = '';
   document.getElementById('load-model-btn').disabled = false;
   document.getElementById('unload-model-btn').disabled = true;
+  filterSection.classList.add('hidden');
+  filterList.innerHTML = '';
+  filterTaskType.textContent = '';
 }
 
 // ---- MJPEG stream ----
@@ -207,6 +235,9 @@ function updateStats(msg) {
   statPosition.textContent = pos.toFixed(1);
   statInference.textContent = msg.inference_time_ms != null ? Number(msg.inference_time_ms).toFixed(0) : '--';
   statDetections.textContent = msg.detections != null ? msg.detections : 0;
+  if (msg.task_type && filterSection && !filterSection.classList.contains('hidden')) {
+    filterTaskType.innerHTML = `Task: <span class="task-type-value">${msg.task_type}</span>`;
+  }
   if (!isLive && !timeline.disabled && !seeking) {
     timeline.value = Math.min(pos, Number(timeline.max));
     timeCurrent.textContent = formatTime(pos);
@@ -329,6 +360,7 @@ document.getElementById('load-model-btn').addEventListener('click', async () => 
     });
     if (!resp.ok) { statusEl.textContent = `Error: ${resp.status}`; loadBtn.disabled = false; return; }
     await fetchModelList();
+    loadClassFilter(modelId);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     loadBtn.disabled = false;
@@ -354,6 +386,10 @@ document.getElementById('unload-model-btn').addEventListener('click', async () =
     });
     if (!r2.ok) { statusEl.textContent = `Error: ${r2.status}`; unloadBtn.disabled = false; return; }
     await fetchModelList();
+    filterSection.classList.add('hidden');
+    filterList.innerHTML = '';
+    filterTaskType.textContent = '';
+    _currentFilterModelId = null;
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     unloadBtn.disabled = false;
@@ -425,4 +461,145 @@ document.getElementById('apply-resize-btn').addEventListener('click', async func
       startStream(currentPos > 0 ? currentPos : undefined);
     }
   }
+});
+
+// ---- class filter ----
+
+let _currentFilterModelId = null;
+
+async function loadClassFilter(modelId) {
+  _currentFilterModelId = modelId;
+  try {
+    const [classesResp, filterResp] = await Promise.all([
+      fetch(`/api/models/${modelId}/classes`),
+      fetch(`/api/models/${modelId}/filter`),
+    ]);
+    if (!classesResp.ok || !filterResp.ok) {
+      filterSection.classList.add('hidden');
+      return;
+    }
+    const classesData = await classesResp.json();
+    const filterData = await filterResp.json();
+    const classNames = classesData.classes || {};
+    const enabled = filterData.enabled || {};
+    const thresholds = filterData.thresholds || {};
+    const colors = filterData.colors || {};
+    const nmsIou = filterData.nms_iou != null ? filterData.nms_iou : 0.0;
+    const nmsConf = filterData.nms_conf != null ? filterData.nms_conf : 0.0;
+    renderClassFilter(classNames, enabled, thresholds, colors);
+    filterNmsIou.value = Math.round(nmsIou * 100);
+    filterNmsIouValue.textContent = nmsIou.toFixed(2);
+    filterNmsConf.value = Math.round(nmsConf * 100);
+    filterNmsConfValue.textContent = nmsConf.toFixed(2);
+    filterSection.classList.remove('hidden');
+  } catch (_) {
+    filterSection.classList.add('hidden');
+  }
+}
+
+function renderClassFilter(classNames, enabled, thresholds, colors) {
+  filterList.innerHTML = '';
+  const keys = Object.keys(classNames).sort((a, b) => Number(a) - Number(b));
+  filterSelectAll.disabled = keys.length === 0;
+  filterDeselectAll.disabled = keys.length === 0;
+
+  for (const id of keys) {
+    const name = classNames[id];
+    const isChecked = enabled[id] !== false;
+    const threshold = thresholds[id] != null ? Number(thresholds[id]) : 0;
+    const rgb = colors ? colors[id] : null;
+
+    const item = document.createElement('div');
+    item.className = 'filter-item';
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = isChecked;
+    checkbox.dataset.classId = id;
+
+    const colorSwatch = document.createElement('span');
+    colorSwatch.className = 'color-swatch';
+    if (rgb) {
+      colorSwatch.style.backgroundColor = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    }
+
+    const idSpan = document.createElement('span');
+    idSpan.className = 'class-id';
+    idSpan.textContent = id;
+
+    const label = document.createElement('label');
+    label.textContent = name;
+
+    const threshInput = document.createElement('input');
+    threshInput.type = 'number';
+    threshInput.className = 'class-threshold';
+    threshInput.min = 0;
+    threshInput.max = 1;
+    threshInput.step = 0.05;
+    threshInput.value = threshold || '';
+    threshInput.placeholder = 'conf';
+
+    item.appendChild(checkbox);
+    item.appendChild(colorSwatch);
+    item.appendChild(idSpan);
+    item.appendChild(label);
+    item.appendChild(threshInput);
+    filterList.appendChild(item);
+
+    checkbox.addEventListener('change', () => scheduleFilterUpdate());
+    threshInput.addEventListener('change', () => scheduleFilterUpdate());
+  }
+  filterNmsIou.addEventListener('input', () => {
+    filterNmsIouValue.textContent = (parseFloat(filterNmsIou.value) / 100).toFixed(2);
+  });
+  filterNmsIou.addEventListener('change', () => scheduleFilterUpdate());
+  filterNmsConf.addEventListener('input', () => {
+    filterNmsConfValue.textContent = (parseFloat(filterNmsConf.value) / 100).toFixed(2);
+  });
+  filterNmsConf.addEventListener('change', () => scheduleFilterUpdate());
+}
+
+let _filterUpdateTimer = null;
+
+function scheduleFilterUpdate() {
+  if (_filterUpdateTimer) clearTimeout(_filterUpdateTimer);
+  _filterUpdateTimer = setTimeout(sendFilterUpdate, 300);
+}
+
+async function sendFilterUpdate() {
+  if (!_currentFilterModelId) return;
+  const items = filterList.querySelectorAll('.filter-item');
+  const enabled = {};
+  const thresholds = {};
+  for (const item of items) {
+    const cb = item.querySelector('input[type="checkbox"]');
+    const th = item.querySelector('.class-threshold');
+    const id = cb.dataset.classId;
+    enabled[id] = cb.checked;
+    const val = parseFloat(th.value);
+    if (!isNaN(val) && val > 0) {
+      thresholds[id] = val;
+    }
+  }
+  const nms_iou = parseFloat(filterNmsIou.value) / 100;
+  const nms_conf = parseFloat(filterNmsConf.value) / 100;
+  try {
+    await fetch(`/api/models/${_currentFilterModelId}/filter`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled, thresholds, nms_iou, nms_conf }),
+    });
+  } catch (_) {}
+}
+
+filterSelectAll.addEventListener('click', () => {
+  const cbs = filterList.querySelectorAll('input[type="checkbox"]');
+  for (const cb of cbs) cb.checked = true;
+  sendFilterUpdate();
+});
+
+filterDeselectAll.addEventListener('click', () => {
+  const cbs = filterList.querySelectorAll('input[type="checkbox"]');
+  for (const cb of cbs) cb.checked = false;
+  sendFilterUpdate();
 });

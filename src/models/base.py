@@ -34,5 +34,9 @@ class BaseModelProvider(ABC):
     def config_schema(self) -> dict: ...
 
     @property
+    def task_type(self) -> str:
+        return "detect"
+
+    @property
     def class_names(self) -> list[str]:
         return []

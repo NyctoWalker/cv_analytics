@@ -12,6 +12,7 @@ class UltralyticsYOLO(BaseModelProvider):
     def __init__(self) -> None:
         self._model: Optional[YOLO] = None
         self._class_names: list[str] = []
+        self._task_type: str = "detect"
 
     async def load(self, model_path: str, device: str = "auto") -> None:
         path = Path(model_path)
@@ -20,6 +21,7 @@ class UltralyticsYOLO(BaseModelProvider):
             raise FileNotFoundError(msg)
         self._model = YOLO(str(path))
         self._class_names = list(self._model.names.values())
+        self._task_type = self._model.task
 
     async def infer(self, frame: np.ndarray) -> Optional[InferenceResult]:
         if self._model is None:
@@ -48,6 +50,15 @@ class UltralyticsYOLO(BaseModelProvider):
     async def unload(self) -> None:
         self._model = None
         self._class_names = []
+        self._task_type = "detect"
+
+    @property
+    def task_type(self) -> str:
+        return self._task_type
+
+    @property
+    def class_names(self) -> list[str]:
+        return self._class_names
 
     @property
     def config_schema(self) -> dict:

@@ -92,16 +92,6 @@ async def source_info(source: str = Query(...)):
         src.release()
 
 
-def _draw_detections(frame: np.ndarray, detections) -> None:
-    for det in detections:
-        x1, y1, x2, y2 = [int(v) for v in det.bbox]
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-        label = f"{det.class_name} {det.confidence:.2f}"
-        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        cv2.rectangle(frame, (x1, y1 - th - 4), (x1 + tw + 4, y1), (0, 255, 0), -1)
-        cv2.putText(frame, label, (x1 + 2, y1 - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
-
-
 @router.get("/api/stream")
 async def video_stream(
     source: str = Query(...),
@@ -135,17 +125,14 @@ async def video_stream(
         "source": source,
         "fps": 0.0, "display_fps": 0, "latency_ms": 0.0, "frame_count": 0,
         "position_sec": 0.0, "inference_time_ms": 0.0, "detections": 0,
+        "task_type": "",
     }
 
     def on_frame(fr):
         frame = fr.frame
         if frame is None:
             return
-        if fr.inference is not None and fr.inference.detections:
-            _draw_detections(frame, fr.inference.detections)
-            stats["detections"] = len(fr.inference.detections)
-        else:
-            stats["detections"] = 0
+        stats["detections"] = len(fr.inference.detections) if fr.inference is not None and fr.inference.detections else 0
         ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ret:
             try:
@@ -160,6 +147,7 @@ async def video_stream(
         stats["frame_count"] = es.frames_processed
         stats["position_sec"] = round(es.position_sec, 1)
         stats["inference_time_ms"] = round(es.inference_time_ms, 1)
+        stats["task_type"] = es.task_type
 
     engine.subscribe(on_frame)
     run_task = asyncio.create_task(engine.run())
@@ -175,6 +163,9 @@ async def video_stream(
         finally:
             await engine.stop()
             await run_task
+            loaded = ModelRegistry.get_first_loaded()
+            if loaded is not None:
+                await ModelRegistry.unload(loaded[0])
             if source in stream_stats:
                 del stream_stats[source]
 

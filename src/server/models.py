@@ -5,6 +5,8 @@ from pydantic import BaseModel
 
 from src.models.downloader import ModelDownloader
 from src.models.registry import ModelRegistry
+from src.server.state import task_configs
+from src.tasks.detection import get_color
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,13 @@ class LoadRequest(BaseModel):
 
 class UnloadRequest(BaseModel):
     model_id: str
+
+
+class FilterRequest(BaseModel):
+    enabled: dict[str, bool] = {}
+    thresholds: dict[str, float] = {}
+    nms_iou: float = 0.0
+    nms_conf: float = 0.0
 
 
 @router.get("/api/models/list")
@@ -90,3 +99,29 @@ async def get_classes(model_id: str):
     except AttributeError:
         names = []
     return {"classes": dict(enumerate(names)) if names else {}}
+
+
+@router.get("/api/models/{model_id}/filter")
+async def get_model_filter(model_id: str):
+    cfg = task_configs.get(model_id, {})
+    provider = ModelRegistry._loaded.get(model_id)
+    num_classes = len(provider.class_names) if provider and provider.class_names else 0
+    colors = {str(i): list(get_color(i)) for i in range(num_classes)}
+    return {
+        "enabled": cfg.get("enabled", {}),
+        "thresholds": cfg.get("thresholds", {}),
+        "nms_iou": cfg.get("nms_iou", 0.0),
+        "nms_conf": cfg.get("nms_conf", 0.0),
+        "colors": colors,
+    }
+
+
+@router.put("/api/models/{model_id}/filter")
+async def set_model_filter(model_id: str, body: FilterRequest):
+    task_configs[model_id] = {
+        "enabled": {str(k): v for k, v in body.enabled.items()},
+        "thresholds": {str(k): v for k, v in body.thresholds.items()},
+        "nms_iou": body.nms_iou,
+        "nms_conf": body.nms_conf,
+    }
+    return {"status": "ok", "model_id": model_id}

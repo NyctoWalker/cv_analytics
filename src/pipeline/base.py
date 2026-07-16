@@ -17,6 +17,7 @@ class EngineStats:
     inference_time_ms: float = 0.0
     position_sec: float = 0.0
     source_fps: float = 0.0
+    task_type: str = ""
 
 
 @dataclass

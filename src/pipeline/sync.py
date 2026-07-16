@@ -6,15 +6,24 @@ from typing import Optional
 from src.models.base import BaseModelProvider
 from src.models.registry import ModelRegistry
 from src.pipeline.base import BaseEngine, EngineStats, FrameResult, Callback
-from src.server.state import resize_config
+from src.server.state import resize_config, task_configs
+from src.tasks.base import Task
+from src.tasks.detection import DetectionTask
 from src.utils.stats import Timer
 from src.video.source import VideoSource
+
+
+class _PassthroughTask(Task):
+    task_type = ""
+    async def postprocess(self, frame, result): return result
+    def render(self, frame, result): return frame if result is not None else frame
 
 
 class SyncEngine(BaseEngine):
     def __init__(self) -> None:
         self._source: Optional[VideoSource] = None
         self._model: Optional[BaseModelProvider] = None
+        self._model_id: str = ""
         self._callbacks: list[Callback] = []
         self._running = False
         self._frame_count = 0
@@ -24,8 +33,17 @@ class SyncEngine(BaseEngine):
         self._display_fps = 0.0
         self._position_sec = 0.0
         self._frame_times: deque[float] = deque(maxlen=300)
+        self._task: Optional[Task] = None
         self._pause_event = asyncio.Event()
         self._pause_event.set()
+
+    @property
+    def task(self) -> Optional[Task]:
+        return self._task
+
+    @task.setter
+    def task(self, value: Optional[Task]) -> None:
+        self._task = value
 
     async def start(self, source: VideoSource, model: BaseModelProvider, config: Optional[dict] = None) -> None:
         self._source = source
@@ -65,6 +83,7 @@ class SyncEngine(BaseEngine):
             inference_time_ms=self._inference_time_ms,
             position_sec=self._position_sec,
             source_fps=self._fps,
+            task_type=self._task.task_type if self._task is not None else "",
         )
 
     async def run(self) -> None:
@@ -76,7 +95,22 @@ class SyncEngine(BaseEngine):
         while self._running:
             await self._pause_event.wait()
             loaded = ModelRegistry.get_first_loaded()
+            mid = loaded[0] if loaded else ""
             self._model = loaded[1] if loaded else None
+            if mid != self._model_id:
+                self._model_id = mid
+                if self._model is not None and mid:
+                    task_type = getattr(self._model, "task_type", "detect")
+                    if task_type == "detect":
+                        task = DetectionTask(model_id=mid)
+                        task.initialize(task_configs.get(mid, {}))
+                        self._task = task
+                    else:
+                        pt = _PassthroughTask()
+                        pt.task_type = task_type
+                        self._task = pt
+                else:
+                    self._task = None
 
             frame = await loop.run_in_executor(None, self._source.read)
             if frame is None:
@@ -87,6 +121,8 @@ class SyncEngine(BaseEngine):
                     result = await self._model.infer(resized)
                 else:
                     result = None
+                if self._task is not None and result is not None:
+                    result = await self._task.postprocess(resized, result)
             elapsed_ms = timer.elapsed_ms
             self._latency_ms = elapsed_ms
             self._inference_time_ms = elapsed_ms if self._model is not None else 0.0
@@ -109,6 +145,10 @@ class SyncEngine(BaseEngine):
                     self._position_sec = seek_offset + frame_number / self._source.fps
 
             ts = self._position_sec
-            fr = FrameResult(timestamp_sec=ts, inference=result, frame_number=frame_number, frame=resized)
+            if self._task is not None:
+                display_frame = self._task.render(resized, result)
+            else:
+                display_frame = resized
+            fr = FrameResult(timestamp_sec=ts, inference=result, frame_number=frame_number, frame=display_frame)
             for cb in self._callbacks:
                 cb(fr)

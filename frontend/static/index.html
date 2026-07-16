@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Video Analytics</title>
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
   <header>
@@ -87,6 +87,26 @@
       </div>
     </section>
 
+    <section id="filter-section" class="hidden">
+      <h2>Class Filter</h2>
+      <div id="filter-task-type" class="task-type-badge"></div>
+      <div class="nms-row">
+        <label for="filter-nms-iou">NMS IoU</label>
+        <input type="range" id="filter-nms-iou" min="0" max="100" value="0" class="nms-slider">
+        <span id="filter-nms-iou-value">0.00</span>
+      </div>
+      <div class="nms-row">
+        <label for="filter-nms-conf">Min Conf</label>
+        <input type="range" id="filter-nms-conf" min="0" max="100" value="0" class="nms-slider">
+        <span id="filter-nms-conf-value">0.00</span>
+      </div>
+      <div class="filter-actions">
+        <button id="filter-select-all" disabled>Select All</button>
+        <button id="filter-deselect-all" disabled>Deselect All</button>
+      </div>
+      <div id="filter-list" class="filter-list"></div>
+    </section>
+
     <section id="stats-section" class="hidden">
       <h2>Stats</h2>
       <div class="stats-grid">
@@ -125,6 +145,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
