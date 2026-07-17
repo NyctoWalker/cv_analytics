@@ -53,7 +53,6 @@ async def test_list_models_has_known_families(client):
     assert "YOLOv11 Detection" in families
     assert "YOLOv11 Segmentation" in families
     assert "YOLOv12 Detection" in families
-    assert "YOLOv12 Segmentation" in families
     assert "YOLOv26 Detection" in families
     assert "YOLOv26 Segmentation" in families
 

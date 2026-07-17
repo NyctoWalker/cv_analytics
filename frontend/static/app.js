@@ -260,8 +260,14 @@ document.querySelectorAll('.task-btn').forEach(btn => {
     document.getElementById('load-model-btn').disabled = false;
     document.getElementById('unload-model-btn').disabled = true;
     document.getElementById('model-status').textContent = '';
+    document.getElementById('tracker-algo-row').classList.toggle('hidden', selectedTask !== 'tracking');
     if (currentSource) fetchModelList(selectedTask);
   });
+});
+
+document.getElementById('filter-trk-algorithm').addEventListener('change', () => {
+  _showTrackerParams(document.getElementById('filter-trk-algorithm').value);
+  if (_currentFilterModelId) _sendTrackingFilter(_currentFilterModelId);
 });
 
 // ---- model management ----
@@ -368,6 +374,24 @@ document.getElementById('load-model-btn').addEventListener('click', async () => 
       });
     }
     const config = { _task_type: selectedTask };
+    if (selectedTask === 'tracking') {
+      const algo = document.getElementById('filter-trk-algorithm').value;
+      if (algo) {
+        config.tracker_type = algo;
+        const tc = {};
+        if (algo === 'bytetrack') {
+          tc.track_buffer = parseInt(document.getElementById('filter-trk-track-buffer').value);
+          tc.min_hits = parseInt(document.getElementById('filter-trk-min-hits').value);
+          tc.match_threshold = parseFloat(document.getElementById('filter-trk-match-thresh').value) / 100;
+          tc.high_threshold = parseFloat(document.getElementById('filter-trk-high-thresh').value) / 100;
+        } else if (algo === 'centroid') {
+          tc.max_distance = parseFloat(document.getElementById('filter-trk-max-dist').value);
+          tc.max_frames_missed = parseInt(document.getElementById('filter-trk-max-missed').value);
+          tc.min_hits = parseInt(document.getElementById('filter-trk-cent-min-hits').value);
+        }
+        config.tracker_config = tc;
+      }
+    }
     const resp = await fetch('/api/models/load-with-config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -626,7 +650,61 @@ function _sendPoseFilter(modelId) {
 
 // ---- Tracking config ----
 
+function _showTrackerParams(algo) {
+  document.getElementById('filter-trk-byte-params').classList.toggle('hidden', algo !== 'bytetrack');
+  document.getElementById('filter-trk-centroid-params').classList.toggle('hidden', algo !== 'centroid');
+}
+
+function _wireTrackerSliders(modelId) {
+  const sliders = [
+    { id: 'filter-trk-track-buffer', valId: 'filter-trk-track-buffer-value' },
+    { id: 'filter-trk-min-hits', valId: 'filter-trk-min-hits-value' },
+    { id: 'filter-trk-match-thresh', valId: 'filter-trk-match-thresh-value' },
+    { id: 'filter-trk-high-thresh', valId: 'filter-trk-high-thresh-value' },
+    { id: 'filter-trk-max-dist', valId: 'filter-trk-max-dist-value' },
+    { id: 'filter-trk-max-missed', valId: 'filter-trk-max-missed-value' },
+    { id: 'filter-trk-cent-min-hits', valId: 'filter-trk-cent-min-hits-value' },
+    { id: 'filter-trk-nms-iou', valId: 'filter-trk-nms-iou-value' },
+    { id: 'filter-trk-nms-conf', valId: 'filter-trk-nms-conf-value' },
+  ];
+  for (const { id, valId } of sliders) {
+    const el = document.getElementById(id);
+    const val = document.getElementById(valId);
+    if (!el || !val) continue;
+    const isPct = id.includes('thresh') || id.includes('iou') || id.includes('conf');
+    el.oninput = () => {
+      val.textContent = isPct ? (parseFloat(el.value) / 100).toFixed(2) : el.value;
+    };
+    el.onchange = () => _sendTrackingFilter(modelId);
+  }
+}
+
 function _setupTrackingConfig(modelId, classNames, enabled, thresholds, colors, filterData) {
+  const algo = document.getElementById('filter-trk-algorithm');
+  algo.value = filterData.tracker_type || '';
+  _showTrackerParams(algo.value);
+
+  const setSlider = (id, val, isPct) => {
+    const el = document.getElementById(id);
+    const valEl = document.getElementById(id + '-value');
+    if (!el) return;
+    if (isPct) {
+      el.value = Math.round((val || 0) * 100);
+      if (valEl) valEl.textContent = (val || 0).toFixed(2);
+    } else {
+      el.value = val || 0;
+      if (valEl) valEl.textContent = val || 0;
+    }
+  };
+  const tc = filterData.tracker_config || {};
+  setSlider('filter-trk-track-buffer', tc.track_buffer, false);
+  setSlider('filter-trk-min-hits', tc.min_hits, false);
+  setSlider('filter-trk-match-thresh', tc.match_threshold, true);
+  setSlider('filter-trk-high-thresh', tc.high_threshold, true);
+  setSlider('filter-trk-max-dist', tc.max_distance, false);
+  setSlider('filter-trk-max-missed', tc.max_frames_missed, false);
+  setSlider('filter-trk-cent-min-hits', tc.min_hits, false);
+
   const list = document.getElementById('filter-trk-list');
   _renderClassFilter(list, classNames, enabled, thresholds, colors, 'tracking');
   const nmsIou = document.getElementById('filter-trk-nms-iou');
@@ -637,10 +715,7 @@ function _setupTrackingConfig(modelId, classNames, enabled, thresholds, colors, 
   nmsIouVal.textContent = (filterData.nms_iou || 0).toFixed(2);
   nmsConf.value = Math.round((filterData.nms_conf || 0) * 100);
   nmsConfVal.textContent = (filterData.nms_conf || 0).toFixed(2);
-  nmsIou.oninput = () => { nmsIouVal.textContent = (parseFloat(nmsIou.value) / 100).toFixed(2); };
-  nmsIou.onchange = () => _sendTrackingFilter(modelId);
-  nmsConf.oninput = () => { nmsConfVal.textContent = (parseFloat(nmsConf.value) / 100).toFixed(2); };
-  nmsConf.onchange = () => _sendTrackingFilter(modelId);
+  _wireTrackerSliders(modelId);
   _wireSelectAll('filter-trk-select-all', 'filter-trk-list', modelId, 'tracking');
   _wireDeselectAll('filter-trk-deselect-all', 'filter-trk-list', modelId, 'tracking');
 }
@@ -650,10 +725,27 @@ function _sendTrackingFilter(modelId) {
   const { enabled, thresholds } = _readClassFilter(list);
   const nms_iou = parseFloat(document.getElementById('filter-trk-nms-iou').value) / 100;
   const nms_conf = parseFloat(document.getElementById('filter-trk-nms-conf').value) / 100;
+  const algo = document.getElementById('filter-trk-algorithm').value;
+  const body = { enabled, thresholds, nms_iou, nms_conf };
+  if (algo) {
+    body.tracker_type = algo;
+    const tc = {};
+    if (algo === 'bytetrack') {
+      tc.track_buffer = parseInt(document.getElementById('filter-trk-track-buffer').value);
+      tc.min_hits = parseInt(document.getElementById('filter-trk-min-hits').value);
+      tc.match_threshold = parseFloat(document.getElementById('filter-trk-match-thresh').value) / 100;
+      tc.high_threshold = parseFloat(document.getElementById('filter-trk-high-thresh').value) / 100;
+    } else if (algo === 'centroid') {
+      tc.max_distance = parseFloat(document.getElementById('filter-trk-max-dist').value);
+      tc.max_frames_missed = parseInt(document.getElementById('filter-trk-max-missed').value);
+      tc.min_hits = parseInt(document.getElementById('filter-trk-cent-min-hits').value);
+    }
+    body.tracker_config = tc;
+  }
   fetch(`/api/models/${modelId}/filter`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled, thresholds, nms_iou, nms_conf }),
+    body: JSON.stringify(body),
   }).catch(() => {});
 }
 

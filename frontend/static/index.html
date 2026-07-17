@@ -91,12 +91,20 @@
         <button id="delete-model-btn" class="btn-danger" disabled>Delete</button>
         <span id="model-status"></span>
       </div>
+      <div id="tracker-algo-row" class="model-row hidden">
+        <select id="filter-trk-algorithm">
+          <option value="">None (mock sequential IDs)</option>
+          <option value="bytetrack">ByteTrack</option>
+          <option value="centroid">Centroid Tracker</option>
+        </select>
+        <span class="config-note">Tracker algorithm for tracking task</span>
+      </div>
     </section>
 
     <section id="filter-section" class="hidden">
       <h2>Config</h2>
       <div id="filter-task-type" class="task-type-badge"></div>
-
+      
       <div id="config-detect" class="task-config">
         <h3>Detection</h3>
         <div class="nms-row">
@@ -152,7 +160,45 @@
 
       <div id="config-tracking" class="task-config hidden">
         <h3>Tracking</h3>
-        <p class="config-note">Tracking uses a detection model with a tracker. Track IDs are placeholder mocks.</p>
+        <div id="filter-trk-byte-params" class="hidden">
+          <div class="nms-row">
+            <label for="filter-trk-track-buffer">Track History</label>
+            <input type="range" id="filter-trk-track-buffer" min="1" max="300" value="60" class="nms-slider">
+            <span id="filter-trk-track-buffer-value">60</span>
+          </div>
+          <div class="nms-row">
+            <label for="filter-trk-min-hits">Min Hits</label>
+            <input type="range" id="filter-trk-min-hits" min="1" max="30" value="5" class="nms-slider">
+            <span id="filter-trk-min-hits-value">5</span>
+          </div>
+          <div class="nms-row">
+            <label for="filter-trk-match-thresh">Match IoU</label>
+            <input type="range" id="filter-trk-match-thresh" min="0" max="100" value="25" class="nms-slider">
+            <span id="filter-trk-match-thresh-value">0.25</span>
+          </div>
+          <div class="nms-row">
+            <label for="filter-trk-high-thresh">High Conf</label>
+            <input type="range" id="filter-trk-high-thresh" min="0" max="100" value="50" class="nms-slider">
+            <span id="filter-trk-high-thresh-value">0.50</span>
+          </div>
+        </div>
+        <div id="filter-trk-centroid-params" class="hidden">
+          <div class="nms-row">
+            <label for="filter-trk-max-dist">Max Distance</label>
+            <input type="range" id="filter-trk-max-dist" min="1" max="500" value="80" class="nms-slider">
+            <span id="filter-trk-max-dist-value">80</span>
+          </div>
+          <div class="nms-row">
+            <label for="filter-trk-max-missed">Track History</label>
+            <input type="range" id="filter-trk-max-missed" min="1" max="300" value="20" class="nms-slider">
+            <span id="filter-trk-max-missed-value">20</span>
+          </div>
+          <div class="nms-row">
+            <label for="filter-trk-cent-min-hits">Min Hits</label>
+            <input type="range" id="filter-trk-cent-min-hits" min="1" max="30" value="5" class="nms-slider">
+            <span id="filter-trk-cent-min-hits-value">5</span>
+          </div>
+        </div>
         <div class="nms-row">
           <label for="filter-trk-nms-iou">NMS IoU</label>
           <input type="range" id="filter-trk-nms-iou" min="0" max="100" value="0" class="nms-slider">

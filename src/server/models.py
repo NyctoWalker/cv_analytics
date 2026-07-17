@@ -45,6 +45,24 @@ class FilterRequest(BaseModel):
     model_config = {"extra": "allow"}
 
 
+@router.get("/api/trackers/list")
+async def list_trackers():
+    from src.trackers import list_trackers as _list_trackers
+    trackers = _list_trackers()
+    tracker_configs = {
+        "bytetrack": {
+            "track_buffer": {"type": "int", "default": 30, "min": 1, "max": 300},
+            "match_threshold": {"type": "float", "default": 0.25, "min": 0.0, "max": 1.0},
+            "high_threshold": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0},
+        },
+        "centroid": {
+            "max_distance": {"type": "float", "default": 50.0, "min": 1.0, "max": 500.0},
+            "max_frames_missed": {"type": "int", "default": 10, "min": 1, "max": 300},
+        },
+    }
+    return {"trackers": {t: tracker_configs.get(t, {}) for t in trackers}}
+
+
 @router.get("/api/models/list")
 async def list_models(task: Optional[str] = Query(None)):
     available = ModelDownloader.get_catalog()
@@ -142,6 +160,8 @@ async def get_model_filter(model_id: str):
         "opacity": cfg.get("opacity", 0.4),
         "keypoint_conf": cfg.get("keypoint_conf", 0.0),
         "show_skeleton": cfg.get("show_skeleton", True),
+        "tracker_type": cfg.get("tracker_type", ""),
+        "tracker_config": cfg.get("tracker_config", {}),
         "colors": colors,
     }
     return resp
