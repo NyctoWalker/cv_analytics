@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -15,8 +15,10 @@ class Detection:
 
 @dataclass
 class InferenceResult:
-    detections: list[Detection]
-    frame: np.ndarray
+    detections: list[Detection] = field(default_factory=list)
+    masks: Optional[list[np.ndarray]] = None
+    keypoints: Optional[list[list[tuple[float, float, float]]]] = None
+    frame: Optional[np.ndarray] = None
 
 
 class BaseModelProvider(ABC):

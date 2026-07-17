@@ -29,23 +29,32 @@ class UltralyticsYOLO(BaseModelProvider):
         with Timer() as _t:
             results = self._model(frame, verbose=False)
         detections = []
+        masks = None
+        keypoints = None
         for r in results:
             boxes = r.boxes
-            if boxes is None:
-                continue
-            for i in range(len(boxes)):
-                xyxy = boxes.xyxy[i].tolist()
-                cls_id = int(boxes.cls[i].item())
-                conf = boxes.conf[i].item()
-                detections.append(
-                    Detection(
-                        class_id=cls_id,
-                        class_name=self._class_names[cls_id] if cls_id < len(self._class_names) else "unknown",
-                        confidence=conf,
-                        bbox=tuple(xyxy),
+            if boxes is not None:
+                for i in range(len(boxes)):
+                    xyxy = boxes.xyxy[i].tolist()
+                    cls_id = int(boxes.cls[i].item())
+                    conf = boxes.conf[i].item()
+                    detections.append(
+                        Detection(
+                            class_id=cls_id,
+                            class_name=self._class_names[cls_id] if cls_id < len(self._class_names) else "unknown",
+                            confidence=conf,
+                            bbox=tuple(xyxy),
+                        )
                     )
-                )
-        return InferenceResult(detections=detections, frame=frame)
+            if self._task_type == "segment" and r.masks is not None:
+                masks = list(r.masks.xy)
+            if self._task_type == "pose" and r.keypoints is not None:
+                kp_data = r.keypoints.data
+                keypoints = [
+                    [(float(kp[i][0]), float(kp[i][1]), float(kp[i][2])) for i in range(kp_data.shape[1])]
+                    for kp in kp_data
+                ]
+        return InferenceResult(detections=detections, masks=masks, keypoints=keypoints, frame=frame)
 
     async def unload(self) -> None:
         self._model = None

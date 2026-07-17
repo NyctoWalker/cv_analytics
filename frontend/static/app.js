@@ -9,6 +9,7 @@ let pausedPosition = 0;
 let resizeMode = 'off';
 let resizeW = 0;
 let resizeH = 0;
+let selectedTask = 'detect';
 
 const $ = (id) => document.getElementById(id);
 const sourceInput = $('source-uri');
@@ -33,13 +34,6 @@ const statInference = $('stat-inference');
 const statDetections = $('stat-detections');
 const filterSection = $('filter-section');
 const filterTaskType = $('filter-task-type');
-const filterList = $('filter-list');
-const filterSelectAll = $('filter-select-all');
-const filterDeselectAll = $('filter-deselect-all');
-const filterNmsIou = $('filter-nms-iou');
-const filterNmsIouValue = $('filter-nms-iou-value');
-const filterNmsConf = $('filter-nms-conf');
-const filterNmsConfValue = $('filter-nms-conf-value');
 
 // ---- connect / disconnect ----
 
@@ -76,7 +70,7 @@ async function connectToSource() {
     playBtn.innerHTML = '&#10074;&#10074;';
     startStream();
     connectWs();
-    fetchModelList();
+    fetchModelList(selectedTask);
   } catch (err) { setStatus(`Error: ${err.message}`, true); connectBtn.disabled = false; }
 }
 
@@ -94,7 +88,6 @@ function disconnectFromSource() {
   document.getElementById('resize-section').classList.add('hidden');
   disconnectBtn.disabled = true;
   setStatus('Disconnected');
-  // Unload any loaded model on disconnect
   (async () => {
     try {
       const resp = await fetch('/api/models/list');
@@ -110,13 +103,11 @@ function disconnectFromSource() {
       }
     } catch (_) {}
   })();
-  const ms = document.getElementById('model-select');
-  ms.innerHTML = '<option value="">Select a model...</option>';
+  document.getElementById('model-select').innerHTML = '<option value="">Select a model...</option>';
   document.getElementById('model-status').textContent = '';
   document.getElementById('load-model-btn').disabled = false;
   document.getElementById('unload-model-btn').disabled = true;
   filterSection.classList.add('hidden');
-  filterList.innerHTML = '';
   filterTaskType.textContent = '';
 }
 
@@ -152,7 +143,6 @@ function togglePlay() {
 
 function pauseStream(pos) {
   pausedPosition = pos != null ? pos : (parseFloat(statPosition.textContent) || 0);
-  // freeze last frame via canvas snapshot
   try {
     const canvas = document.createElement('canvas');
     canvas.width = videoFeed.naturalWidth || 640;
@@ -179,7 +169,6 @@ timeline.addEventListener('change', () => {
   const wasPaused = isPaused;
   timeCurrent.textContent = formatTime(sec);
   if (wasPaused) {
-    // load the frame at seek pos then freeze again
     seeking = true;
     stopStream();
     videoFeed.src = `/api/stream?source=${encodeURIComponent(currentSource)}&seek=${sec}`;
@@ -258,13 +247,34 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+// ---- task selector ----
+
+document.querySelectorAll('.task-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.task-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedTask = btn.dataset.task;
+    _currentFilterModelId = null;
+    filterSection.classList.add('hidden');
+    document.getElementById('model-select').innerHTML = '<option value="">Select a model...</option>';
+    document.getElementById('load-model-btn').disabled = false;
+    document.getElementById('unload-model-btn').disabled = true;
+    document.getElementById('model-status').textContent = '';
+    if (currentSource) fetchModelList(selectedTask);
+  });
+});
+
 // ---- model management ----
 
 let _modelCatalog = [];
 
-async function fetchModelList() {
+async function fetchModelList(task) {
   try {
-    const resp = await fetch('/api/models/list');
+    let url = '/api/models/list';
+    let filterTask = task;
+    if (task === 'tracking') filterTask = 'detect';
+    if (filterTask) url += `?task=${encodeURIComponent(filterTask)}`;
+    const resp = await fetch(url);
     if (!resp.ok) return;
     const data = await resp.json();
     _modelCatalog = data.available;
@@ -280,8 +290,7 @@ function _selectedModelInfo() {
 
 document.getElementById('model-select').addEventListener('change', () => {
   const info = _selectedModelInfo();
-  const del = document.getElementById('delete-model-btn');
-  del.disabled = !info || info.size_mb == null;
+  document.getElementById('delete-model-btn').disabled = !info || info.size_mb == null;
 });
 
 function populateModelSelect(available, loaded) {
@@ -313,23 +322,29 @@ function populateModelSelect(available, loaded) {
     }
     sel.appendChild(optgroup);
   }
+  if (loaded.length > 0) {
+    sel.value = loaded[0].id;
+  }
 }
 
 function updateModelStatus(loaded) {
   const statusEl = document.getElementById('model-status');
   const loadBtn = document.getElementById('load-model-btn');
   const unloadBtn = document.getElementById('unload-model-btn');
+  const delBtn = document.getElementById('delete-model-btn');
   if (loaded.length === 0) {
     statusEl.textContent = '';
     loadBtn.textContent = 'Load';
     loadBtn.disabled = false;
     unloadBtn.disabled = true;
+    delBtn.disabled = true;
   } else {
     const active = loaded[0];
     statusEl.textContent = `${active.id} (${active.task})`;
     loadBtn.textContent = 'Switch';
     loadBtn.disabled = false;
     unloadBtn.disabled = false;
+    delBtn.disabled = active.size_mb == null;
   }
 }
 
@@ -342,25 +357,39 @@ document.getElementById('load-model-btn').addEventListener('click', async () => 
   loadBtn.disabled = true;
   statusEl.textContent = 'Loading...';
   try {
+    // unload any loaded model first so engine picks up fresh config
     const listResp = await fetch('/api/models/list');
     const listData = await listResp.json();
     for (const loaded of listData.loaded) {
-      if (loaded.id !== modelId) {
-        await fetch('/api/models/unload', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({model_id: loaded.id}),
-        });
-      }
+      await fetch('/api/models/unload', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model_id: loaded.id}),
+      });
     }
-    const resp = await fetch('/api/models/load', {
+    const config = { _task_type: selectedTask };
+    const resp = await fetch('/api/models/load-with-config', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({model_id: modelId}),
+      body: JSON.stringify({model_id: modelId, config: config}),
     });
-    if (!resp.ok) { statusEl.textContent = `Error: ${resp.status}`; loadBtn.disabled = false; return; }
-    await fetchModelList();
-    loadClassFilter(modelId);
+    if (!resp.ok) {
+      // fallback to plain load then patch config via filter
+      const resp2 = await fetch('/api/models/load', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model_id: modelId}),
+      });
+      if (!resp2.ok) { statusEl.textContent = `Error: ${resp2.status}`; loadBtn.disabled = false; return; }
+      // patch _task_type so engine uses the right task
+      await fetch(`/api/models/${modelId}/filter`, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ _task_type: selectedTask }),
+      }).catch(() => {});
+    }
+    await fetchModelList(selectedTask);
+    loadTaskConfig(modelId);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     loadBtn.disabled = false;
@@ -369,7 +398,6 @@ document.getElementById('load-model-btn').addEventListener('click', async () => 
 
 document.getElementById('unload-model-btn').addEventListener('click', async () => {
   const statusEl = document.getElementById('model-status');
-  const sel = document.getElementById('model-select');
   const unloadBtn = document.getElementById('unload-model-btn');
   unloadBtn.disabled = true;
   statusEl.textContent = 'Unloading...';
@@ -385,9 +413,8 @@ document.getElementById('unload-model-btn').addEventListener('click', async () =
       body: JSON.stringify({model_id: modelId}),
     });
     if (!r2.ok) { statusEl.textContent = `Error: ${r2.status}`; unloadBtn.disabled = false; return; }
-    await fetchModelList();
+    await fetchModelList(selectedTask);
     filterSection.classList.add('hidden');
-    filterList.innerHTML = '';
     filterTaskType.textContent = '';
     _currentFilterModelId = null;
   } catch (err) {
@@ -407,7 +434,7 @@ document.getElementById('delete-model-btn').addEventListener('click', async () =
   try {
     const resp = await fetch(`/api/models/${info.id}`, { method: 'DELETE' });
     if (!resp.ok) { statusEl.textContent = `Error: ${resp.status}`; delBtn.disabled = false; return; }
-    await fetchModelList();
+    await fetchModelList(selectedTask);
   } catch (err) {
     statusEl.textContent = `Error: ${err.message}`;
     delBtn.disabled = false;
@@ -463,12 +490,19 @@ document.getElementById('apply-resize-btn').addEventListener('click', async func
   }
 });
 
-// ---- class filter ----
+// ---- per-task config ----
 
 let _currentFilterModelId = null;
 
-async function loadClassFilter(modelId) {
+function _showConfigPanel(taskType) {
+  document.querySelectorAll('.task-config').forEach(el => el.classList.add('hidden'));
+  const panel = document.getElementById(`config-${taskType}`);
+  if (panel) panel.classList.remove('hidden');
+}
+
+async function loadTaskConfig(modelId) {
   _currentFilterModelId = modelId;
+  _showConfigPanel(selectedTask);
   try {
     const [classesResp, filterResp] = await Promise.all([
       fetch(`/api/models/${modelId}/classes`),
@@ -484,52 +518,174 @@ async function loadClassFilter(modelId) {
     const enabled = filterData.enabled || {};
     const thresholds = filterData.thresholds || {};
     const colors = filterData.colors || {};
-    const nmsIou = filterData.nms_iou != null ? filterData.nms_iou : 0.0;
-    const nmsConf = filterData.nms_conf != null ? filterData.nms_conf : 0.0;
-    renderClassFilter(classNames, enabled, thresholds, colors);
-    filterNmsIou.value = Math.round(nmsIou * 100);
-    filterNmsIouValue.textContent = nmsIou.toFixed(2);
-    filterNmsConf.value = Math.round(nmsConf * 100);
-    filterNmsConfValue.textContent = nmsConf.toFixed(2);
     filterSection.classList.remove('hidden');
+
+    if (selectedTask === 'detect') {
+      _setupDetectConfig(modelId, classNames, enabled, thresholds, colors, filterData);
+    } else if (selectedTask === 'segment') {
+      _setupSegmentConfig(modelId, classNames, enabled, thresholds, colors, filterData);
+    } else if (selectedTask === 'pose') {
+      _setupPoseConfig(modelId, filterData);
+    } else if (selectedTask === 'tracking') {
+      _setupTrackingConfig(modelId, classNames, enabled, thresholds, colors, filterData);
+    }
   } catch (_) {
     filterSection.classList.add('hidden');
   }
 }
 
-function renderClassFilter(classNames, enabled, thresholds, colors) {
-  filterList.innerHTML = '';
-  const keys = Object.keys(classNames).sort((a, b) => Number(a) - Number(b));
-  filterSelectAll.disabled = keys.length === 0;
-  filterDeselectAll.disabled = keys.length === 0;
+// ---- Detection config ----
 
+function _setupDetectConfig(modelId, classNames, enabled, thresholds, colors, filterData) {
+  const list = document.getElementById('filter-list');
+  _renderClassFilter(list, classNames, enabled, thresholds, colors, 'detect');
+  const nmsIou = document.getElementById('filter-nms-iou');
+  const nmsIouVal = document.getElementById('filter-nms-iou-value');
+  const nmsConf = document.getElementById('filter-nms-conf');
+  const nmsConfVal = document.getElementById('filter-nms-conf-value');
+  nmsIou.value = Math.round((filterData.nms_iou || 0) * 100);
+  nmsIouVal.textContent = (filterData.nms_iou || 0).toFixed(2);
+  nmsConf.value = Math.round((filterData.nms_conf || 0) * 100);
+  nmsConfVal.textContent = (filterData.nms_conf || 0).toFixed(2);
+  _wireDetectSliders(modelId);
+  _wireSelectAll('filter-select-all', 'filter-list', modelId, 'detect');
+  _wireDeselectAll('filter-deselect-all', 'filter-list', modelId, 'detect');
+}
+
+function _wireDetectSliders(modelId) {
+  const nmsIou = document.getElementById('filter-nms-iou');
+  const nmsIouVal = document.getElementById('filter-nms-iou-value');
+  const nmsConf = document.getElementById('filter-nms-conf');
+  const nmsConfVal = document.getElementById('filter-nms-conf-value');
+  nmsIou.oninput = () => { nmsIouVal.textContent = (parseFloat(nmsIou.value) / 100).toFixed(2); };
+  nmsIou.onchange = () => _sendDetectFilter(modelId);
+  nmsConf.oninput = () => { nmsConfVal.textContent = (parseFloat(nmsConf.value) / 100).toFixed(2); };
+  nmsConf.onchange = () => _sendDetectFilter(modelId);
+}
+
+function _sendDetectFilter(modelId) {
+  _sendClassFilter(modelId, 'filter-list', 'filter-nms-iou', 'filter-nms-conf');
+}
+
+// ---- Segmentation config ----
+
+function _setupSegmentConfig(modelId, classNames, enabled, thresholds, colors, filterData) {
+  const list = document.getElementById('filter-seg-list');
+  _renderClassFilter(list, classNames, enabled, thresholds, colors, 'segment');
+  const nmsConf = document.getElementById('filter-seg-nms-conf');
+  const nmsConfVal = document.getElementById('filter-seg-nms-conf-value');
+  const opacity = document.getElementById('filter-opacity');
+  const opacityVal = document.getElementById('filter-opacity-value');
+  nmsConf.value = Math.round((filterData.nms_conf || 0) * 100);
+  nmsConfVal.textContent = (filterData.nms_conf || 0).toFixed(2);
+  opacity.value = Math.round((filterData.opacity || 0.4) * 100);
+  opacityVal.textContent = (filterData.opacity || 0.4).toFixed(2);
+  nmsConf.oninput = () => { nmsConfVal.textContent = (parseFloat(nmsConf.value) / 100).toFixed(2); };
+  nmsConf.onchange = () => _sendSegmentFilter(modelId);
+  opacity.oninput = () => { opacityVal.textContent = (parseFloat(opacity.value) / 100).toFixed(2); };
+  opacity.onchange = () => _sendSegmentFilter(modelId);
+  _wireSelectAll('filter-seg-select-all', 'filter-seg-list', modelId, 'segment');
+  _wireDeselectAll('filter-seg-deselect-all', 'filter-seg-list', modelId, 'segment');
+}
+
+function _sendSegmentFilter(modelId) {
+  const list = document.getElementById('filter-seg-list');
+  const { enabled, thresholds } = _readClassFilter(list);
+  const nms_conf = parseFloat(document.getElementById('filter-seg-nms-conf').value) / 100;
+  const opacity = parseFloat(document.getElementById('filter-opacity').value) / 100;
+  fetch(`/api/models/${modelId}/filter`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, thresholds, nms_conf, opacity }),
+  }).catch(() => {});
+}
+
+// ---- Pose config ----
+
+function _setupPoseConfig(modelId, filterData) {
+  const kpConf = document.getElementById('filter-keypoint-conf');
+  const kpConfVal = document.getElementById('filter-keypoint-conf-value');
+  const showSkel = document.getElementById('filter-show-skeleton');
+  kpConf.value = Math.round((filterData.keypoint_conf || 0) * 100);
+  kpConfVal.textContent = (filterData.keypoint_conf || 0).toFixed(2);
+  showSkel.checked = filterData.show_skeleton !== false;
+  kpConf.oninput = () => { kpConfVal.textContent = (parseFloat(kpConf.value) / 100).toFixed(2); };
+  kpConf.onchange = () => _sendPoseFilter(modelId);
+  showSkel.onchange = () => _sendPoseFilter(modelId);
+}
+
+function _sendPoseFilter(modelId) {
+  const keypoint_conf = parseFloat(document.getElementById('filter-keypoint-conf').value) / 100;
+  const show_skeleton = document.getElementById('filter-show-skeleton').checked;
+  fetch(`/api/models/${modelId}/filter`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keypoint_conf, show_skeleton }),
+  }).catch(() => {});
+}
+
+// ---- Tracking config ----
+
+function _setupTrackingConfig(modelId, classNames, enabled, thresholds, colors, filterData) {
+  const list = document.getElementById('filter-trk-list');
+  _renderClassFilter(list, classNames, enabled, thresholds, colors, 'tracking');
+  const nmsIou = document.getElementById('filter-trk-nms-iou');
+  const nmsIouVal = document.getElementById('filter-trk-nms-iou-value');
+  const nmsConf = document.getElementById('filter-trk-nms-conf');
+  const nmsConfVal = document.getElementById('filter-trk-nms-conf-value');
+  nmsIou.value = Math.round((filterData.nms_iou || 0) * 100);
+  nmsIouVal.textContent = (filterData.nms_iou || 0).toFixed(2);
+  nmsConf.value = Math.round((filterData.nms_conf || 0) * 100);
+  nmsConfVal.textContent = (filterData.nms_conf || 0).toFixed(2);
+  nmsIou.oninput = () => { nmsIouVal.textContent = (parseFloat(nmsIou.value) / 100).toFixed(2); };
+  nmsIou.onchange = () => _sendTrackingFilter(modelId);
+  nmsConf.oninput = () => { nmsConfVal.textContent = (parseFloat(nmsConf.value) / 100).toFixed(2); };
+  nmsConf.onchange = () => _sendTrackingFilter(modelId);
+  _wireSelectAll('filter-trk-select-all', 'filter-trk-list', modelId, 'tracking');
+  _wireDeselectAll('filter-trk-deselect-all', 'filter-trk-list', modelId, 'tracking');
+}
+
+function _sendTrackingFilter(modelId) {
+  const list = document.getElementById('filter-trk-list');
+  const { enabled, thresholds } = _readClassFilter(list);
+  const nms_iou = parseFloat(document.getElementById('filter-trk-nms-iou').value) / 100;
+  const nms_conf = parseFloat(document.getElementById('filter-trk-nms-conf').value) / 100;
+  fetch(`/api/models/${modelId}/filter`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, thresholds, nms_iou, nms_conf }),
+  }).catch(() => {});
+}
+
+// ---- shared filter utilities ----
+
+function _renderClassFilter(container, classNames, enabled, thresholds, colors, prefix) {
+  container.innerHTML = '';
+  const keys = Object.keys(classNames).sort((a, b) => Number(a) - Number(b));
+  if (keys.length === 0) {
+    container.innerHTML = '<p class="config-note">No classes available</p>';
+    return;
+  }
   for (const id of keys) {
     const name = classNames[id];
     const isChecked = enabled[id] !== false;
     const threshold = thresholds[id] != null ? Number(thresholds[id]) : 0;
     const rgb = colors ? colors[id] : null;
-
     const item = document.createElement('div');
     item.className = 'filter-item';
-
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = isChecked;
     checkbox.dataset.classId = id;
-
+    checkbox.dataset.prefix = prefix;
     const colorSwatch = document.createElement('span');
     colorSwatch.className = 'color-swatch';
-    if (rgb) {
-      colorSwatch.style.backgroundColor = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
-    }
-
+    if (rgb) colorSwatch.style.backgroundColor = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
     const idSpan = document.createElement('span');
     idSpan.className = 'class-id';
     idSpan.textContent = id;
-
     const label = document.createElement('label');
     label.textContent = name;
-
     const threshInput = document.createElement('input');
     threshInput.type = 'number';
     threshInput.className = 'class-threshold';
@@ -538,68 +694,85 @@ function renderClassFilter(classNames, enabled, thresholds, colors) {
     threshInput.step = 0.05;
     threshInput.value = threshold || '';
     threshInput.placeholder = 'conf';
-
     item.appendChild(checkbox);
     item.appendChild(colorSwatch);
     item.appendChild(idSpan);
     item.appendChild(label);
     item.appendChild(threshInput);
-    filterList.appendChild(item);
-
-    checkbox.addEventListener('change', () => scheduleFilterUpdate());
-    threshInput.addEventListener('change', () => scheduleFilterUpdate());
+    container.appendChild(item);
   }
-  filterNmsIou.addEventListener('input', () => {
-    filterNmsIouValue.textContent = (parseFloat(filterNmsIou.value) / 100).toFixed(2);
-  });
-  filterNmsIou.addEventListener('change', () => scheduleFilterUpdate());
-  filterNmsConf.addEventListener('input', () => {
-    filterNmsConfValue.textContent = (parseFloat(filterNmsConf.value) / 100).toFixed(2);
-  });
-  filterNmsConf.addEventListener('change', () => scheduleFilterUpdate());
+  _wireFilterItems(container, prefix);
 }
 
-let _filterUpdateTimer = null;
-
-function scheduleFilterUpdate() {
-  if (_filterUpdateTimer) clearTimeout(_filterUpdateTimer);
-  _filterUpdateTimer = setTimeout(sendFilterUpdate, 300);
+function _wireFilterItems(container, prefix) {
+  container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+    cb.addEventListener('change', () => _scheduleTaskFilter(prefix));
+  });
+  container.querySelectorAll('.class-threshold').forEach(inp => {
+    inp.addEventListener('change', () => _scheduleTaskFilter(prefix));
+  });
 }
 
-async function sendFilterUpdate() {
+let _filterTimers = {};
+
+function _scheduleTaskFilter(prefix) {
+  if (_filterTimers[prefix]) clearTimeout(_filterTimers[prefix]);
+  _filterTimers[prefix] = setTimeout(() => _sendTaskFilter(prefix), 300);
+}
+
+function _sendTaskFilter(prefix) {
   if (!_currentFilterModelId) return;
-  const items = filterList.querySelectorAll('.filter-item');
+  const map = {
+    'detect': _sendDetectFilter,
+    'segment': _sendSegmentFilter,
+    'tracking': _sendTrackingFilter,
+  };
+  const fn = map[prefix];
+  if (fn) fn(_currentFilterModelId);
+}
+
+function _readClassFilter(container) {
   const enabled = {};
   const thresholds = {};
-  for (const item of items) {
+  container.querySelectorAll('.filter-item').forEach(item => {
     const cb = item.querySelector('input[type="checkbox"]');
     const th = item.querySelector('.class-threshold');
     const id = cb.dataset.classId;
     enabled[id] = cb.checked;
     const val = parseFloat(th.value);
-    if (!isNaN(val) && val > 0) {
-      thresholds[id] = val;
-    }
-  }
-  const nms_iou = parseFloat(filterNmsIou.value) / 100;
-  const nms_conf = parseFloat(filterNmsConf.value) / 100;
-  try {
-    await fetch(`/api/models/${_currentFilterModelId}/filter`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled, thresholds, nms_iou, nms_conf }),
-    });
-  } catch (_) {}
+    if (!isNaN(val) && val > 0) thresholds[id] = val;
+  });
+  return { enabled, thresholds };
 }
 
-filterSelectAll.addEventListener('click', () => {
-  const cbs = filterList.querySelectorAll('input[type="checkbox"]');
-  for (const cb of cbs) cb.checked = true;
-  sendFilterUpdate();
-});
+function _sendClassFilter(modelId, listId, iouId, confId) {
+  const list = document.getElementById(listId);
+  const { enabled, thresholds } = _readClassFilter(list);
+  const nms_iou = parseFloat(document.getElementById(iouId).value) / 100;
+  const nms_conf = parseFloat(document.getElementById(confId).value) / 100;
+  fetch(`/api/models/${modelId}/filter`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled, thresholds, nms_iou, nms_conf }),
+  }).catch(() => {});
+}
 
-filterDeselectAll.addEventListener('click', () => {
-  const cbs = filterList.querySelectorAll('input[type="checkbox"]');
-  for (const cb of cbs) cb.checked = false;
-  sendFilterUpdate();
-});
+function _wireSelectAll(btnId, listId, modelId, prefix) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.disabled = false;
+  btn.onclick = () => {
+    document.getElementById(listId).querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = true);
+    _sendTaskFilter(prefix);
+  };
+}
+
+function _wireDeselectAll(btnId, listId, modelId, prefix) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  btn.disabled = false;
+  btn.onclick = () => {
+    document.getElementById(listId).querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+    _sendTaskFilter(prefix);
+  };
+}

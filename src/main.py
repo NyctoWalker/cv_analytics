@@ -54,7 +54,8 @@ app.include_router(models_router)
 
 
 def main() -> None:
-    uvicorn.run("src.main:app", host="127.0.0.1", port=8000, reload=True, reload_dirs=[str(_project_root)])
+    uvicorn.run("src.main:app", host="127.0.0.1", port=8000, reload=True,
+                reload_dirs=[str(_project_root)], reload_excludes=["models/*.pt"])
 
 
 if __name__ == "__main__":

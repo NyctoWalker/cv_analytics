@@ -1,7 +1,8 @@
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
+from typing import Optional
 
 from src.models.downloader import ModelDownloader
 from src.models.registry import ModelRegistry
@@ -27,16 +28,28 @@ class UnloadRequest(BaseModel):
     model_id: str
 
 
+class LoadWithConfigRequest(BaseModel):
+    model_id: str
+    config: dict = {}
+
+
 class FilterRequest(BaseModel):
     enabled: dict[str, bool] = {}
     thresholds: dict[str, float] = {}
     nms_iou: float = 0.0
     nms_conf: float = 0.0
+    opacity: Optional[float] = None
+    keypoint_conf: Optional[float] = None
+    show_skeleton: Optional[bool] = None
+
+    model_config = {"extra": "allow"}
 
 
 @router.get("/api/models/list")
-async def list_models():
+async def list_models(task: Optional[str] = Query(None)):
     available = ModelDownloader.get_catalog()
+    if task:
+        available = [e for e in available if e.get("task") == task]
     loaded_ids = ModelRegistry.list_loaded()
     loaded_info = []
     for entry in available:
@@ -61,8 +74,22 @@ async def load_model(body: LoadRequest):
         return {"status": "already_loaded", "model_id": body.model_id}
     if ModelRegistry.get_provider(entry.provider) is None:
         raise HTTPException(400, f"Provider '{entry.provider}' is not available (check dependencies)")
-    path = ModelDownloader.ensure(entry.filename)
+    path = await ModelDownloader.ensure(entry.filename)
     await ModelRegistry.load(body.model_id, entry.provider, str(path))
+    return {"status": "loaded", "model_id": body.model_id}
+
+
+@router.post("/api/models/load-with-config")
+async def load_model_with_config(body: LoadWithConfigRequest):
+    entry = ModelDownloader.find(body.model_id)
+    if entry is None:
+        raise HTTPException(404, f"Unknown model: {body.model_id}")
+    if not ModelRegistry.is_loaded(body.model_id):
+        if ModelRegistry.get_provider(entry.provider) is None:
+            raise HTTPException(400, f"Provider '{entry.provider}' is not available (check dependencies)")
+        path = await ModelDownloader.ensure(entry.filename)
+        await ModelRegistry.load(body.model_id, entry.provider, str(path))
+    task_configs[body.model_id] = body.config
     return {"status": "loaded", "model_id": body.model_id}
 
 
@@ -107,21 +134,34 @@ async def get_model_filter(model_id: str):
     provider = ModelRegistry._loaded.get(model_id)
     num_classes = len(provider.class_names) if provider and provider.class_names else 0
     colors = {str(i): list(get_color(i)) for i in range(num_classes)}
-    return {
+    resp = {
         "enabled": cfg.get("enabled", {}),
         "thresholds": cfg.get("thresholds", {}),
         "nms_iou": cfg.get("nms_iou", 0.0),
         "nms_conf": cfg.get("nms_conf", 0.0),
+        "opacity": cfg.get("opacity", 0.4),
+        "keypoint_conf": cfg.get("keypoint_conf", 0.0),
+        "show_skeleton": cfg.get("show_skeleton", True),
         "colors": colors,
     }
+    return resp
 
 
 @router.put("/api/models/{model_id}/filter")
 async def set_model_filter(model_id: str, body: FilterRequest):
-    task_configs[model_id] = {
+    cfg = {
         "enabled": {str(k): v for k, v in body.enabled.items()},
         "thresholds": {str(k): v for k, v in body.thresholds.items()},
         "nms_iou": body.nms_iou,
         "nms_conf": body.nms_conf,
     }
+    if body.opacity is not None:
+        cfg["opacity"] = body.opacity
+    if body.keypoint_conf is not None:
+        cfg["keypoint_conf"] = body.keypoint_conf
+    if body.show_skeleton is not None:
+        cfg["show_skeleton"] = body.show_skeleton
+    if hasattr(body, "model_extra") and body.model_extra:
+        cfg.update({k: v for k, v in body.model_extra.items() if v is not None})
+    task_configs[model_id] = cfg
     return {"status": "ok", "model_id": model_id}

@@ -1,6 +1,7 @@
+import asyncio
+import shutil
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from urllib.request import urlretrieve
 
 MODELS_DIR = Path(__file__).resolve().parent.parent.parent / "models"
 
@@ -47,18 +48,12 @@ MODEL_CATALOG: list[ModelInfo] = [
     ModelInfo(id="yolov11m-seg",  provider="ultralytics", family="YOLOv11 Segmentation", variant="medium",     task="segment", params_m=22.0, filename="yolo11m-seg.pt"),
     ModelInfo(id="yolov11l-seg",  provider="ultralytics", family="YOLOv11 Segmentation", variant="large",      task="segment", params_m=52.0, filename="yolo11l-seg.pt"),
     ModelInfo(id="yolov11x-seg",  provider="ultralytics", family="YOLOv11 Segmentation", variant="xlarge",     task="segment", params_m=63.0, filename="yolo11x-seg.pt"),
-    # YOLOv12 Detection (n, s, m, l, x)
+    # YOLOv12 Detection (n, s, m, l, x) — seg/pose models do not exist in ultralytics assets
     ModelInfo(id="yolo12n",       provider="ultralytics", family="YOLOv12 Detection",     variant="nano",       task="detect",  params_m=2.6,  filename="yolo12n.pt"),
     ModelInfo(id="yolo12s",       provider="ultralytics", family="YOLOv12 Detection",     variant="small",      task="detect",  params_m=9.4,  filename="yolo12s.pt"),
     ModelInfo(id="yolo12m",       provider="ultralytics", family="YOLOv12 Detection",     variant="medium",     task="detect",  params_m=20.2, filename="yolo12m.pt"),
     ModelInfo(id="yolo12l",       provider="ultralytics", family="YOLOv12 Detection",     variant="large",      task="detect",  params_m=38.2, filename="yolo12l.pt"),
     ModelInfo(id="yolo12x",       provider="ultralytics", family="YOLOv12 Detection",     variant="xlarge",     task="detect",  params_m=57.0, filename="yolo12x.pt"),
-    # YOLOv12 Segmentation (n, s, m, l, x)
-    ModelInfo(id="yolo12n-seg",   provider="ultralytics", family="YOLOv12 Segmentation",  variant="nano",       task="segment", params_m=2.9,  filename="yolo12n-seg.pt"),
-    ModelInfo(id="yolo12s-seg",   provider="ultralytics", family="YOLOv12 Segmentation",  variant="small",      task="segment", params_m=10.2, filename="yolo12s-seg.pt"),
-    ModelInfo(id="yolo12m-seg",   provider="ultralytics", family="YOLOv12 Segmentation",  variant="medium",     task="segment", params_m=22.1, filename="yolo12m-seg.pt"),
-    ModelInfo(id="yolo12l-seg",   provider="ultralytics", family="YOLOv12 Segmentation",  variant="large",      task="segment", params_m=52.1, filename="yolo12l-seg.pt"),
-    ModelInfo(id="yolo12x-seg",   provider="ultralytics", family="YOLOv12 Segmentation",  variant="xlarge",     task="segment", params_m=63.1, filename="yolo12x-seg.pt"),
     # YOLOv26 Detection (n, s, m, l, x)
     ModelInfo(id="yolo26n",       provider="ultralytics", family="YOLOv26 Detection",     variant="nano",       task="detect",  params_m=2.7,  filename="yolo26n.pt"),
     ModelInfo(id="yolo26s",       provider="ultralytics", family="YOLOv26 Detection",     variant="small",      task="detect",  params_m=9.5,  filename="yolo26s.pt"),
@@ -73,23 +68,35 @@ MODEL_CATALOG: list[ModelInfo] = [
     ModelInfo(id="yolo26x-seg",   provider="ultralytics", family="YOLOv26 Segmentation",  variant="xlarge",     task="segment", params_m=63.2, filename="yolo26x-seg.pt"),
 ]
 
-_ULTRAYTICS_URL = "https://github.com/ultralytics/assets/releases/download/v8.3.0/{filename}"
-
 
 class ModelDownloader:
+    _RELEASE_TAG = "v8.4.0"
+
     @classmethod
     def get_path(cls, filename: str) -> Path:
         return MODELS_DIR / filename
 
     @classmethod
-    def ensure(cls, filename: str) -> Path:
+    async def ensure(cls, filename: str) -> Path:
         path = cls.get_path(filename)
         if path.exists():
             return path
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        url = _ULTRAYTICS_URL.format(filename=filename)
-        print(f"Downloading {filename}...")
-        urlretrieve(url, path)
+        from ultralytics.utils.downloads import attempt_download_asset
+        loop = asyncio.get_running_loop()
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: attempt_download_asset(filename, release=cls._RELEASE_TAG, retry=2),
+            )
+            src = Path(result).resolve()
+            dst = path.resolve()
+            if src != dst:
+                shutil.move(str(src), str(dst))
+        except Exception as exc:
+            if path.exists():
+                path.unlink()
+            raise RuntimeError(f"Failed to download {filename}: {exc}") from exc
         print(f"Downloaded {filename} to {path}")
         return path
 

@@ -9,6 +9,9 @@ from src.pipeline.base import BaseEngine, EngineStats, FrameResult, Callback
 from src.server.state import resize_config, task_configs
 from src.tasks.base import Task
 from src.tasks.detection import DetectionTask
+from src.tasks.segmentation import SegmentationTask
+from src.tasks.pose import PoseTask
+from src.tasks.tracking import TrackingTask
 from src.utils.stats import Timer
 from src.video.source import VideoSource
 
@@ -100,10 +103,23 @@ class SyncEngine(BaseEngine):
             if mid != self._model_id:
                 self._model_id = mid
                 if self._model is not None and mid:
-                    task_type = getattr(self._model, "task_type", "detect")
+                    cfg = task_configs.get(mid, {})
+                    task_type = cfg.get("_task_type") or getattr(self._model, "task_type", "detect")
                     if task_type == "detect":
                         task = DetectionTask(model_id=mid)
-                        task.initialize(task_configs.get(mid, {}))
+                        task.initialize(cfg)
+                        self._task = task
+                    elif task_type == "segment":
+                        task = SegmentationTask(model_id=mid)
+                        task.initialize(cfg)
+                        self._task = task
+                    elif task_type == "pose":
+                        task = PoseTask(model_id=mid)
+                        task.initialize(cfg)
+                        self._task = task
+                    elif task_type == "tracking":
+                        task = TrackingTask(model_id=mid)
+                        task.initialize(cfg)
                         self._task = task
                     else:
                         pt = _PassthroughTask()
