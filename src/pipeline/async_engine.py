@@ -77,6 +77,9 @@ class AsyncEngine(BaseEngine):
         self._callbacks.remove(callback)
 
     def stats(self) -> EngineStats:
+        detections = 0
+        if self._task is not None and hasattr(self._task, '_last_result') and self._task._last_result:
+            detections = len(self._task._last_result.detections) if self._task._last_result.detections else 0
         return EngineStats(
             fps=self._fps,
             display_fps=self._display_fps,
@@ -86,6 +89,7 @@ class AsyncEngine(BaseEngine):
             position_sec=self._position_sec,
             source_fps=self._fps,
             task_type=self._task.task_type if self._task is not None else "",
+            detections=detections,
         )
 
     def _sync_task_for_model(self, mid: str):

@@ -135,6 +135,7 @@ class ThreadEngine(BaseEngine):
             await asyncio.sleep(0.1)
 
     def stats(self) -> EngineStats:
+        detections = len(self._task.inference.detections) if hasattr(self, '_task') and self._task and hasattr(self._task, 'inference') and self._task.inference and self._task.inference.detections else 0
         return EngineStats(
             fps=self._fps,
             display_fps=self._display_fps,
@@ -144,6 +145,7 @@ class ThreadEngine(BaseEngine):
             position_sec=self._position_sec,
             source_fps=self._fps,
             task_type=self._task.task_type if self._task is not None else "",
+            detections=detections,
         )
 
     async def _drain_loop(self) -> None:
@@ -174,6 +176,18 @@ class ThreadEngine(BaseEngine):
             self._raw_queue.put((frame_number, frame))
 
     def _process_loop(self):
+        import asyncio
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        async def _run_inference(model, task, resized):
+            if model is None:
+                return None
+            result = await model.infer(resized)
+            if task is not None and result is not None:
+                result = await task.postprocess(resized, result)
+            return result
+
         seek_offset = 0.0
         while self._running:
             try:
@@ -189,11 +203,9 @@ class ThreadEngine(BaseEngine):
             with Timer() as timer:
                 resized = resize_config.apply(frame)
                 if self._model is not None:
-                    result = self._model.infer(resized)
+                    result = loop.run_until_complete(_run_inference(self._model, self._task, resized))
                 else:
                     result = None
-                if self._task is not None and result is not None:
-                    result = self._task.postprocess(resized, result)
             elapsed_ms = timer.elapsed_ms
 
             now = time.perf_counter()

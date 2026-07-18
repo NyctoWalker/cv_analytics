@@ -22,6 +22,7 @@ class EngineStats:
     position_sec: float = 0.0
     source_fps: float = 0.0
     task_type: str = ""
+    detections: int = 0
 
 
 @dataclass

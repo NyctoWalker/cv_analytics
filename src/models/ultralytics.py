@@ -13,6 +13,8 @@ class UltralyticsYOLO(BaseModelProvider):
         self._model: Optional[YOLO] = None
         self._class_names: list[str] = []
         self._task_type: str = "detect"
+        self._model_path: str = ""
+        self._provider_name: str = "ultralytics"
 
     async def load(self, model_path: str, device: str = "auto") -> None:
         path = Path(model_path)
@@ -22,6 +24,7 @@ class UltralyticsYOLO(BaseModelProvider):
         self._model = YOLO(str(path))
         self._class_names = list(self._model.names.values())
         self._task_type = self._model.task
+        self._model_path = model_path
 
     async def infer(self, frame: np.ndarray) -> Optional[InferenceResult]:
         if self._model is None:
@@ -60,6 +63,7 @@ class UltralyticsYOLO(BaseModelProvider):
         self._model = None
         self._class_names = []
         self._task_type = "detect"
+        self._model_path = ""
 
     @property
     def task_type(self) -> str:
@@ -68,6 +72,14 @@ class UltralyticsYOLO(BaseModelProvider):
     @property
     def class_names(self) -> list[str]:
         return self._class_names
+
+    @property
+    def model_path(self) -> str:
+        return self._model_path
+
+    @property
+    def provider_name(self) -> str:
+        return self._provider_name
 
     @property
     def config_schema(self) -> dict:

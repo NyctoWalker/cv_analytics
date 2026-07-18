@@ -5,6 +5,7 @@ from multiprocessing import Process, Queue as MPQueue
 from typing import Optional
 
 from src.pipeline.base import BaseEngine, EngineStats, FrameResult, Callback
+from src.models.registry import ModelRegistry
 from src.video.source import VideoSource
 from src.server.state import resize_config, task_configs
 from src.utils.stats import Timer
@@ -24,6 +25,7 @@ class MPEngine(BaseEngine):
         self._position_sec = 0.0
         self._source_uri: str = ""
         self._task_type: str = ""
+        self._detections: int = 0
         self._worker: Optional[Process] = None
         self._result_queue: Optional[MPQueue] = None
         self._ctrl_queue: Optional[MPQueue] = None
@@ -33,16 +35,29 @@ class MPEngine(BaseEngine):
     async def start(self, source: VideoSource, model: Optional["BaseModelProvider"] = None, config: Optional[dict] = None) -> None:
         self._source = source
         self._source_uri = source.uri if hasattr(source, 'uri') else str(source)
-        mid = model.id if model is not None and hasattr(model, 'id') else ""
+        
+        # Get model_id from ModelRegistry
+        loaded = ModelRegistry.get_first_loaded()
+        mid = loaded[0] if loaded else ""
         self._model_id = mid
         self._running = True
+
+        # Get model path and task_type if model is loaded
+        model_path = ""
+        model_provider = ""
+        task_type = ""
+        if model is not None:
+            model_path = getattr(model, 'model_path', "") or getattr(model, '_model_path', "")
+            model_provider = getattr(model, 'provider_name', "") or getattr(model, '_provider_name', "ultralytics")
+            task_type = model.task_type
 
         self._result_queue = MPQueue(maxsize=60)
         self._ctrl_queue = MPQueue()
 
         self._worker = Process(
             target=_mp_worker,
-            args=(self._source_uri, self._model_id, resize_config.mode, resize_config.width, resize_config.height,
+            args=(self._source_uri, mid, model_path, model_provider, task_type, 
+                  resize_config.mode, resize_config.width, resize_config.height,
                   self._result_queue, self._ctrl_queue),
             daemon=True,
         )
@@ -72,6 +87,7 @@ class MPEngine(BaseEngine):
             self._position_sec = stats_dict.get("position_sec", 0.0)
             self._fps = stats_dict.get("source_fps", 0.0)
             self._task_type = stats_dict.get("task_type", "")
+            self._detections = stats_dict.get("detections", 0)
 
             now = time.perf_counter()
             self._arrival_times.append(now)
@@ -145,14 +161,17 @@ class MPEngine(BaseEngine):
             position_sec=self._position_sec,
             source_fps=self._fps,
             task_type=self._task_type,
+            detections=self._detections,
         )
 
 
-def _mp_worker(source_uri, model_id, resize_mode, resize_w, resize_h,
-               result_queue, ctrl_queue):
+def _mp_worker(source_uri, model_id, model_path, model_provider, task_type,
+                resize_mode, resize_w, resize_h,
+                result_queue, ctrl_queue):
     import sys
     try:
-        _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
+        _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
+                        resize_mode, resize_w, resize_h,
                         result_queue, ctrl_queue)
     except Exception:
         import traceback
@@ -165,16 +184,29 @@ def _mp_worker(source_uri, model_id, resize_mode, resize_w, resize_h,
             pass
 
 
-def _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
-                    result_queue, ctrl_queue):
+def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
+                     resize_mode, resize_w, resize_h,
+                     result_queue, ctrl_queue):
     import sys
     from pathlib import Path
     _root = Path(__file__).resolve().parent.parent.parent
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
+    import asyncio
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    async def _run_inference(model, task, resized):
+        if model is None:
+            return None
+        result = await model.infer(resized)
+        if task is not None and result is not None:
+            result = await task.postprocess(resized, result)
+        return result
+
     import cv2
-    from src.models.registry import ModelRegistry
+    from src.models.ultralytics import UltralyticsYOLO
     from src.server.state import task_configs
     from src.tasks.detection import DetectionTask
     from src.tasks.segmentation import SegmentationTask
@@ -196,9 +228,31 @@ def _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
     resize_cfg.width = resize_w
     resize_cfg.height = resize_h
 
+    # Load model in worker process
     model = None
     task = None
-    current_mid = ""
+    if model_path and model_provider == "ultralytics":
+        provider = UltralyticsYOLO()
+        loop.run_until_complete(provider.load(model_path))
+        model = provider
+        # Use passed task_type or model's task_type
+        actual_task_type = task_type or model.task_type
+        cfg = task_configs.get(model_id, {})
+        if actual_task_type == "detect":
+            task = DetectionTask(model_id=model_id)
+        elif actual_task_type == "segment":
+            task = SegmentationTask(model_id=model_id)
+        elif actual_task_type == "pose":
+            task = PoseTask(model_id=model_id)
+        elif actual_task_type == "tracking":
+            task = TrackingTask(model_id=model_id)
+        else:
+            task = _PassthroughTask()
+            task.task_type = actual_task_type
+        task.initialize(cfg)
+    else:
+        pass
+
     running = True
     paused = False
     frame_number = 0
@@ -238,38 +292,12 @@ def _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
 
         frame_number += 1
 
-        loaded = ModelRegistry.get_first_loaded()
-        mid = loaded[0] if loaded else ""
-        if mid != current_mid:
-            current_mid = mid
-            if loaded and loaded[1]:
-                model = loaded[1]
-                cfg = task_configs.get(mid, {})
-                task_type = cfg.get("_task_type") or getattr(model, "task_type", "detect")
-                if task_type == "detect":
-                    task = DetectionTask(model_id=mid)
-                elif task_type == "segment":
-                    task = SegmentationTask(model_id=mid)
-                elif task_type == "pose":
-                    task = PoseTask(model_id=mid)
-                elif task_type == "tracking":
-                    task = TrackingTask(model_id=mid)
-                else:
-                    task = _PassthroughTask()
-                    task.task_type = task_type
-                task.initialize(cfg)
-            else:
-                model = None
-                task = None
-
         with Timer() as timer:
             resized = resize_cfg.apply(frame)
             if model is not None:
-                result = model.infer(resized)
+                result = loop.run_until_complete(_run_inference(model, task, resized))
             else:
                 result = None
-            if task is not None and result is not None:
-                result = task.postprocess(resized, result)
         elapsed_ms = timer.elapsed_ms
 
         if source.is_live:
@@ -283,6 +311,8 @@ def _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
             display = task.render(resized, result)
         else:
             display = resized
+
+        detection_count = len(result.detections) if result and result.detections else 0
 
         ret, buf = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ret:
@@ -298,6 +328,7 @@ def _mp_worker_impl(source_uri, model_id, resize_mode, resize_w, resize_h,
                     "position_sec": pos,
                     "source_fps": source.fps,
                     "task_type": task.task_type if task is not None else "",
+                    "detections": detection_count,
                 })
             except Exception:
                 pass

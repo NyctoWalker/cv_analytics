@@ -200,7 +200,8 @@ function connectWs() {
   stopWs();
   const gen = ++wsGen;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws/stream`);
+  const wsUrl = `${proto}//${location.host}/ws/stream${currentSource ? `?source=${encodeURIComponent(currentSource)}` : ''}`;
+  ws = new WebSocket(wsUrl);
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data);
@@ -546,6 +547,9 @@ document.getElementById('apply-engine-btn').addEventListener('click', async func
       }
       engineStatus.textContent = `Switched to ${newEngine}`;
       setTimeout(() => { engineStatus.textContent = ''; }, 3000);
+      // Restart stream with new engine
+      const currentPos = parseFloat(statPosition.textContent) || 0;
+      startStream(currentPos > 0 ? currentPos : undefined);
     } else {
       engineStatus.textContent = `Default: ${newEngine}`;
       setTimeout(() => { engineStatus.textContent = ''; }, 2000);

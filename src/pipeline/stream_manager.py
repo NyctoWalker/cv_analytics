@@ -44,6 +44,10 @@ class StreamSession:
         if frame is None and fr.encoded_jpeg is None:
             return
         detections = len(fr.inference.detections) if fr.inference is not None and fr.inference.detections else 0
+        # For MP engine, inference is None but detections are in engine stats
+        if detections == 0 and self.engine is not None:
+            es = self.engine.stats()
+            detections = es.detections
         self.stats_entry["detections"] = detections
         if fr.encoded_jpeg is not None:
             jpeg_bytes = fr.encoded_jpeg
@@ -132,6 +136,11 @@ class StreamManager:
         self._sessions: dict[str, StreamSession] = {}
 
     async def create(self, source_uri: str, engine_type: str, model) -> StreamSession:
+        # Clean up any existing sessions for this source
+        existing = self.find_by_source(source_uri)
+        for s in existing:
+            await s.stop()
+        
         session_id = str(uuid.uuid4())
         session = StreamSession(source_uri, session_id)
         await session.start(engine_type, model)
