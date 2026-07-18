@@ -259,6 +259,11 @@ button:disabled {
   border: 2px solid var(--bg-primary);
 }
 
+#engine-status {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
 /* ---- model section ---- */
 
 .model-row {

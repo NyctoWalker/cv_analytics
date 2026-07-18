@@ -1,11 +1,15 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Callable, Optional
 
 import numpy as np
 
 from src.models.base import BaseModelProvider, InferenceResult
 from src.video.source import VideoSource
+
+
+EngineType = Enum("EngineType", {"SYNC": "sync", "ASYNC": "async", "THREADED": "threaded", "MP": "mp"}, type=str)
 
 
 @dataclass
@@ -26,6 +30,7 @@ class FrameResult:
     inference: Optional[InferenceResult]
     frame_number: int
     frame: Optional[np.ndarray] = None
+    encoded_jpeg: Optional[bytes] = None
 
 
 Callback = Callable[[FrameResult], None]

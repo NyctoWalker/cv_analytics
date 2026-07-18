@@ -1,22 +1,17 @@
 import asyncio
-import time
-from collections import deque
 from typing import Optional
 
-import cv2
-import numpy as np
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.models.registry import ModelRegistry
-from src.pipeline.sync import SyncEngine
+from src.pipeline.stream_manager import manager, stream_stats
+from src.server.state import engine_config as server_engine_config
 from src.server.state import resize_config as server_resize_config
 from src.utils.resize import ResizeConfig
 
 router = APIRouter()
-
-stream_stats: dict[str, dict] = {}
 
 
 class SourceInfo(BaseModel):
@@ -72,10 +67,31 @@ async def set_stream_config(body: StreamConfigRequest):
     )
 
 
+class EngineConfigResponse(BaseModel):
+    mode: str
+
+
+class EngineConfigRequest(BaseModel):
+    mode: str = "threaded"
+
+
+@router.get("/api/engine/config", response_model=EngineConfigResponse)
+async def get_engine_config():
+    return EngineConfigResponse(mode=server_engine_config.mode)
+
+
+@router.post("/api/engine/config", response_model=EngineConfigResponse)
+async def set_engine_config(body: EngineConfigRequest):
+    valid = {"threaded", "async", "mp"}
+    if body.mode not in valid:
+        raise HTTPException(400, f"Invalid engine mode: {body.mode}. Choose from {valid}")
+    server_engine_config.mode = body.mode
+    return EngineConfigResponse(mode=server_engine_config.mode)
+
+
 @router.get("/api/source/info", response_model=SourceInfo)
 async def source_info(source: str = Query(...)):
     from src.video.source import VideoSource
-
     src = VideoSource(source)
     src.open()
     try:
@@ -99,14 +115,12 @@ async def video_stream(
     resize: str = Query("off", description="Resize mode: off|preset|ar|custom"),
     rw: int = Query(0, description="Resize target width"),
     rh: int = Query(0, description="Resize target height"),
+    engine: str = Query("", description="Engine type: threaded|async|mp"),
 ):
-    from src.video.source import VideoSource
-
-    src = VideoSource(source)
-    src.open()
-
-    if seek is not None and not src.is_live:
-        src.seek(seek)
+    engine_type = engine if engine else server_engine_config.mode
+    valid_engines = {"threaded", "async", "mp"}
+    if engine_type not in valid_engines:
+        engine_type = "threaded"
 
     resize_cfg = ResizeConfig.from_params(resize, rw, rh)
     server_resize_config.mode = resize_cfg.mode
@@ -116,61 +130,46 @@ async def video_stream(
     loaded = ModelRegistry.get_first_loaded()
     model = loaded[1] if loaded else None
 
-    engine = SyncEngine()
-    await engine.start(src, model)
+    session = await manager.create(source, engine_type, model)
 
-    queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=2)
-
-    stats = stream_stats[source] = {
-        "source": source,
-        "fps": 0.0, "display_fps": 0, "latency_ms": 0.0, "frame_count": 0,
-        "position_sec": 0.0, "inference_time_ms": 0.0, "detections": 0,
-        "task_type": "",
-    }
-
-    def on_frame(fr):
-        frame = fr.frame
-        if frame is None:
-            return
-        stats["detections"] = len(fr.inference.detections) if fr.inference is not None and fr.inference.detections else 0
-        ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if ret:
-            try:
-                queue.put_nowait(jpeg.tobytes())
-            except asyncio.QueueFull:
-                pass
-
-        es = engine.stats()
-        stats["fps"] = round(es.source_fps, 1)
-        stats["display_fps"] = es.display_fps
-        stats["latency_ms"] = round(es.latency_ms, 1)
-        stats["frame_count"] = es.frames_processed
-        stats["position_sec"] = round(es.position_sec, 1)
-        stats["inference_time_ms"] = round(es.inference_time_ms, 1)
-        stats["task_type"] = es.task_type
-
-    engine.subscribe(on_frame)
-    run_task = asyncio.create_task(engine.run())
+    if seek is not None:
+        await session.seek(seek)
 
     async def generate():
         try:
             while True:
-                jpeg = await queue.get()
+                jpeg = await session.queue.get()
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             pass
         finally:
-            await engine.stop()
-            await run_task
             loaded = ModelRegistry.get_first_loaded()
             if loaded is not None:
                 await ModelRegistry.unload(loaded[0])
-            if source in stream_stats:
-                del stream_stats[source]
+            await session.stop()
+            manager.remove(session.session_id)
 
     return StreamingResponse(
         generate(),
         media_type="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
     )
+
+
+class EngineSwitchRequest(BaseModel):
+    source: str
+    engine: str = "threaded"
+
+
+@router.post("/api/engine/switch")
+async def switch_engine(body: EngineSwitchRequest):
+    valid = {"threaded", "async", "mp"}
+    if body.engine not in valid:
+        raise HTTPException(400, f"Invalid engine: {body.engine}. Choose from {valid}")
+    loaded = ModelRegistry.get_first_loaded()
+    model = loaded[1] if loaded else None
+    session = await manager.switch_by_source(body.source, body.engine, model)
+    if session is None:
+        raise HTTPException(404, f"No active stream for source: {body.source}")
+    return {"status": "ok", "source": body.source, "engine": body.engine}

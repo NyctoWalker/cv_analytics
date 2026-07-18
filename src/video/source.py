@@ -51,6 +51,10 @@ class VideoSource:
         return frame if ret else None
 
     @property
+    def uri(self) -> str:
+        return self._uri
+
+    @property
     def source_type(self) -> SourceType:
         return self._source_type
 

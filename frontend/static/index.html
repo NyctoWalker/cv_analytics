@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Video Analytics</title>
-  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="stylesheet" href="/static/style.css?v=6">
 </head>
 <body>
   <header>
@@ -54,6 +54,14 @@
           <input type="number" id="resize-height" placeholder="Height" min="160" max="3840" value="480">
         </div>
         <button id="apply-resize-btn">Apply</button>
+        <span class="resize-sep">&ensp;</span>
+        <select id="engine-select">
+          <option value="threaded">Threaded (default)</option>
+          <option value="async">Async</option>
+          <option value="mp">Multiprocessing</option>
+        </select>
+        <button id="apply-engine-btn">Apply</button>
+        <span id="engine-status"></span>
       </div>
     </section>
 
@@ -255,6 +263,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

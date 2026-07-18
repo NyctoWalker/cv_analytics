@@ -10,6 +10,7 @@ let resizeMode = 'off';
 let resizeW = 0;
 let resizeH = 0;
 let selectedTask = 'detect';
+let engineType = 'threaded';
 
 const $ = (id) => document.getElementById(id);
 const sourceInput = $('source-uri');
@@ -34,6 +35,8 @@ const statInference = $('stat-inference');
 const statDetections = $('stat-detections');
 const filterSection = $('filter-section');
 const filterTaskType = $('filter-task-type');
+const engineSelect = $('engine-select');
+const engineStatus = $('engine-status');
 
 // ---- connect / disconnect ----
 
@@ -59,6 +62,7 @@ async function connectToSource() {
     statsSection.classList.remove('hidden');
     modelSection.classList.remove('hidden');
     document.getElementById('resize-section').classList.remove('hidden');
+    fetchEngineConfig();
     connectBtn.disabled = false;
     disconnectBtn.disabled = false;
     if (isLive || sourceDuration <= 0) { timeline.max = 1000; timeline.disabled = true; timeTotal.textContent = 'LIVE'; }
@@ -68,6 +72,7 @@ async function connectToSource() {
     streamOverlay.classList.add('hidden');
     isPaused = false;
     playBtn.innerHTML = '&#10074;&#10074;';
+    await fetchEngineConfig();
     startStream();
     connectWs();
     fetchModelList(selectedTask);
@@ -84,8 +89,9 @@ function disconnectFromSource() {
   pausedPosition = 0;
   playerSection.classList.add('hidden');
   statsSection.classList.add('hidden');
-  modelSection.classList.add('hidden');
+    modelSection.classList.add('hidden');
   document.getElementById('resize-section').classList.add('hidden');
+  engineStatus.textContent = '';
   disconnectBtn.disabled = true;
   setStatus('Disconnected');
   (async () => {
@@ -118,6 +124,7 @@ function startStream(seekPos) {
   let url = `/api/stream?source=${encodeURIComponent(currentSource)}`;
   if (seekPos != null && seekPos > 0 && !isLive) url += `&seek=${seekPos}`;
   url += `&resize=${resizeMode}&rw=${resizeW}&rh=${resizeH}`;
+  if (engineType) url += `&engine=${engineType}`;
   videoFeed.src = url;
   videoFeed.onerror = () => { streamOverlay.classList.remove('hidden'); };
   videoFeed.onload = () => { streamOverlay.classList.add('hidden'); };
@@ -513,6 +520,51 @@ document.getElementById('apply-resize-btn').addEventListener('click', async func
     }
   }
 });
+
+// ---- engine controls ----
+
+document.getElementById('apply-engine-btn').addEventListener('click', async function() {
+  const newEngine = engineSelect.value;
+  engineType = newEngine;
+  engineStatus.textContent = 'Switching...';
+  try {
+    await fetch('/api/engine/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: newEngine}),
+    });
+    if (currentSource) {
+      const resp = await fetch('/api/engine/switch', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({source: currentSource, engine: newEngine}),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        engineStatus.textContent = `Switch failed: ${resp.status}`;
+        return;
+      }
+      engineStatus.textContent = `Switched to ${newEngine}`;
+      setTimeout(() => { engineStatus.textContent = ''; }, 3000);
+    } else {
+      engineStatus.textContent = `Default: ${newEngine}`;
+      setTimeout(() => { engineStatus.textContent = ''; }, 2000);
+    }
+  } catch (err) {
+    engineStatus.textContent = `Error: ${err.message}`;
+  }
+});
+
+async function fetchEngineConfig() {
+  try {
+    const resp = await fetch('/api/engine/config');
+    if (resp.ok) {
+      const data = await resp.json();
+      engineType = data.mode;
+      engineSelect.value = data.mode;
+    }
+  } catch (_) {}
+}
 
 // ---- per-task config ----
 
