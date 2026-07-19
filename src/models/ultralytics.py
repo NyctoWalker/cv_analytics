@@ -15,13 +15,23 @@ class UltralyticsYOLO(BaseModelProvider):
         self._task_type: str = "detect"
         self._model_path: str = ""
         self._provider_name: str = "ultralytics"
+        self._device: str = "cpu"
 
     async def load(self, model_path: str, device: str = "auto") -> None:
         path = Path(model_path)
         if not path.exists():
             msg = f"Model not found: {model_path}"
             raise FileNotFoundError(msg)
+        import torch
+        if device == "cpu":
+            self._device = "cpu"
+        elif device == "auto":
+            self._device = "cuda" if torch.cuda.is_available() else "cpu"
+        else:
+            self._device = device
         self._model = YOLO(str(path))
+        if self._device == "cpu":
+            self._model.to("cpu")
         self._class_names = list(self._model.names.values())
         self._task_type = self._model.task
         self._model_path = model_path
@@ -30,7 +40,7 @@ class UltralyticsYOLO(BaseModelProvider):
         if self._model is None:
             return None
         with Timer() as _t:
-            results = self._model(frame, verbose=False)
+            results = self._model(frame, device=self._device, verbose=False)
         detections = []
         masks = None
         keypoints = None
