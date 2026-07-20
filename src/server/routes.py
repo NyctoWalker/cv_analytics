@@ -130,10 +130,7 @@ async def video_stream(
     loaded = ModelRegistry.get_first_loaded()
     model = loaded[1] if loaded else None
 
-    session = await manager.create(source, engine_type, model)
-
-    if seek is not None:
-        await session.seek(seek)
+    session = await manager.create(source, engine_type, model, seek)
 
     async def generate():
         try:
@@ -167,9 +164,10 @@ async def switch_engine(body: EngineSwitchRequest):
     valid = {"threaded", "async", "mp"}
     if body.engine not in valid:
         raise HTTPException(400, f"Invalid engine: {body.engine}. Choose from {valid}")
-    loaded = ModelRegistry.get_first_loaded()
-    model = loaded[1] if loaded else None
-    session = await manager.switch_by_source(body.source, body.engine, model)
+    # Unload model so user doesn't think it's still active on the new engine
+    for mid in list(ModelRegistry.list_loaded()):
+        await ModelRegistry.unload(mid)
+    session = await manager.switch_by_source(body.source, body.engine, None)
     if session is None:
         raise HTTPException(404, f"No active stream for source: {body.source}")
     return {"status": "ok", "source": body.source, "engine": body.engine}

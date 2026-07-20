@@ -142,9 +142,6 @@ class MPEngine(BaseEngine):
                 self._worker.kill()
                 self._worker.join()
             self._worker.close()
-        if self._source is not None:
-            self._source.release()
-        self._source = None
         self._worker = None
 
     async def pause(self) -> None:
@@ -365,7 +362,14 @@ def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
                 result = loop.run_until_complete(_run_inference(model, task, resized))
             else:
                 result = None
+            if task is not None:
+                display = task.render(resized, result)
+            else:
+                display = resized
+            ret, buf = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, 85])
         elapsed_ms = timer.elapsed_ms
+
+        detection_count = len(result.detections) if result and result.detections else 0
 
         if source.is_live:
             pos = 0.0
@@ -373,15 +377,6 @@ def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
             pos = source.position_sec
             if pos is None and source.fps > 0:
                 pos = seek_offset + frame_number / source.fps
-
-        if task is not None:
-            display = task.render(resized, result)
-        else:
-            display = resized
-
-        detection_count = len(result.detections) if result and result.detections else 0
-
-        ret, buf = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ret:
             for attempt in range(3):
                 try:

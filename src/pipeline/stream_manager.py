@@ -1,4 +1,6 @@
 import asyncio
+import sys
+import time
 import uuid
 from typing import Optional
 
@@ -31,7 +33,9 @@ class StreamSession:
         }
         stream_stats[session_id] = self.stats_entry
 
-    async def start(self, engine_type: str, model) -> None:
+    async def start(self, engine_type: str, model, seek_pos: Optional[float] = None) -> None:
+        if seek_pos is not None and not self.source.is_live:
+            self.source.seek(seek_pos)
         self.engine_type = engine_type
         self.stats_entry["engine_type"] = engine_type
         self.engine = create_engine(engine_type)
@@ -51,14 +55,18 @@ class StreamSession:
         self.stats_entry["detections"] = detections
         if fr.encoded_jpeg is not None:
             jpeg_bytes = fr.encoded_jpeg
+            encode_ms = 0.0
         elif frame is not None:
+            t0 = time.perf_counter()
             ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            encode_ms = (time.perf_counter() - t0) * 1000
             if ret:
                 jpeg_bytes = jpeg.tobytes()
             else:
                 return
         else:
             return
+
         try:
             self.queue.put_nowait(jpeg_bytes)
         except asyncio.QueueFull:
@@ -68,7 +76,7 @@ class StreamSession:
             es = self.engine.stats()
             self.stats_entry["fps"] = round(es.source_fps, 1)
             self.stats_entry["display_fps"] = es.display_fps
-            self.stats_entry["latency_ms"] = round(es.latency_ms, 1)
+            self.stats_entry["latency_ms"] = round(es.latency_ms + encode_ms, 1)
             self.stats_entry["frame_count"] = es.frames_processed
             self.stats_entry["position_sec"] = round(es.position_sec, 1)
             self.stats_entry["inference_time_ms"] = round(es.inference_time_ms, 1)
@@ -78,8 +86,10 @@ class StreamSession:
         last_pos = self.stats_entry.get("position_sec", 0.0)
         await self._stop_engine()
         try:
+            self.source.release()
             self.source = VideoSource(self.source_uri)
-            self.source.open()
+            backend = cv2.CAP_MSMF if sys.platform == "win32" else None
+            self.source.open(backend=backend)
             if last_pos > 0 and not self.source.is_live:
                 self.source.seek(last_pos)
             self.engine_type = new_engine_type
@@ -90,8 +100,6 @@ class StreamSession:
             self.run_task = asyncio.create_task(self.engine.run())
         except Exception:
             self.engine = None
-            self.source = VideoSource(self.source_uri)
-            self.source.open()
             self.run_task = None
             raise
 
@@ -109,12 +117,12 @@ class StreamSession:
             except Exception:
                 pass
             self.engine = None
-        if self.source is not None:
-            self.source.release()
-            self.source = None
 
     async def stop(self) -> None:
         await self._stop_engine()
+        if self.source is not None:
+            self.source.release()
+            self.source = None
         if self.session_id in stream_stats:
             del stream_stats[self.session_id]
 
@@ -135,7 +143,7 @@ class StreamManager:
     def __init__(self) -> None:
         self._sessions: dict[str, StreamSession] = {}
 
-    async def create(self, source_uri: str, engine_type: str, model) -> StreamSession:
+    async def create(self, source_uri: str, engine_type: str, model, seek_pos: Optional[float] = None) -> StreamSession:
         # Clean up any existing sessions for this source
         existing = self.find_by_source(source_uri)
         for s in existing:
@@ -143,7 +151,7 @@ class StreamManager:
         
         session_id = str(uuid.uuid4())
         session = StreamSession(source_uri, session_id)
-        await session.start(engine_type, model)
+        await session.start(engine_type, model, seek_pos)
         self._sessions[session_id] = session
         return session
 
@@ -163,6 +171,11 @@ class StreamManager:
 
     def remove(self, session_id: str) -> None:
         self._sessions.pop(session_id, None)
+
+    async def stop_all(self) -> None:
+        sessions = list(self._sessions.values())
+        for s in sessions:
+            await s.stop()
 
 
 manager = StreamManager()

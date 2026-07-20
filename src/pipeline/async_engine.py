@@ -1,6 +1,7 @@
 import asyncio
 import time
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from src.models.base import BaseModelProvider
@@ -29,6 +30,7 @@ class AsyncEngine(BaseEngine):
         self._model_id: str = ""
         self._callbacks: list[Callback] = []
         self._running = False
+        self._executor = ThreadPoolExecutor(max_workers=1)
         self._frame_count = 0
         self._fps = 0.0
         self._latency_ms = 0.0
@@ -55,9 +57,7 @@ class AsyncEngine(BaseEngine):
 
     async def stop(self) -> None:
         self._running = False
-        if self._source is not None:
-            self._source.release()
-        self._source = None
+        self._executor.shutdown(wait=True)
         self._model = None
 
     async def pause(self) -> None:
@@ -126,18 +126,17 @@ class AsyncEngine(BaseEngine):
         if self._source is None:
             return
         frame_number = 0
-        seek_offset = 0.0
         loop = asyncio.get_running_loop()
 
         read_queue: asyncio.Queue = asyncio.Queue(maxsize=2)
         render_queue: asyncio.Queue = asyncio.Queue(maxsize=2)
 
         async def _capture():
-            nonlocal frame_number, seek_offset
+            nonlocal frame_number
             seek_retries = 0
             while self._running:
                 await self._pause_event.wait()
-                frame = await loop.run_in_executor(None, self._source.read)
+                frame = await loop.run_in_executor(self._executor, self._source.read)
                 if frame is None:
                     seek_retries += 1
                     if seek_retries >= 5:
@@ -145,8 +144,7 @@ class AsyncEngine(BaseEngine):
                     continue
                 seek_retries = 0
                 frame_number += 1
-                ts = self._position_sec
-                await read_queue.put((frame_number, frame, ts, seek_offset))
+                await read_queue.put((frame_number, frame))
             await read_queue.put(None)
 
         async def _process():
@@ -155,7 +153,7 @@ class AsyncEngine(BaseEngine):
                 if item is None:
                     await render_queue.put(None)
                     break
-                seq, frame, ts, seek_offset_val = item
+                seq, frame = item
 
                 self._check_model()
 
@@ -181,11 +179,12 @@ class AsyncEngine(BaseEngine):
                     pos = 0.0
                 elif self._source:
                     pos = self._source.position_sec
-                    if pos is None and self._source.fps > 0:
-                        pos = seek_offset_val + seq / self._source.fps
+                    if (pos is None or pos <= 0.0) and self._source.fps > 0:
+                        pos = seq / self._source.fps
                 else:
                     pos = 0.0
                 self._position_sec = pos
+                self._frame_count = seq
 
                 if self._task is not None:
                     display_frame = self._task.render(resized, result)
@@ -193,7 +192,6 @@ class AsyncEngine(BaseEngine):
                     display_frame = resized
                 fr = FrameResult(timestamp_sec=pos, inference=result, frame_number=seq, frame=display_frame)
                 await render_queue.put(fr)
-            self._frame_count = frame_number
 
         async def _emit():
             while True:

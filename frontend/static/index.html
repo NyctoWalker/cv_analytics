@@ -82,6 +82,43 @@
       </div>
     </section>
 
+    <section id="stats-section" class="hidden">
+      <h2>Stats</h2>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-label">Source FPS</span>
+          <span class="stat-value" id="stat-fps">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Display FPS</span>
+          <span class="stat-value" id="stat-display-fps">--</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Latency</span>
+          <span class="stat-value" id="stat-latency">--</span>
+          <span class="stat-unit">ms</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Frame</span>
+          <span class="stat-value" id="stat-frames">0</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Position</span>
+          <span class="stat-value" id="stat-position">--</span>
+          <span class="stat-unit">s</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Inference</span>
+          <span class="stat-value" id="stat-inference">--</span>
+          <span class="stat-unit">ms</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Detections</span>
+          <span class="stat-value" id="stat-detections">0</span>
+        </div>
+      </div>
+    </section>
+
     <section id="model-section" class="hidden">
       <h2>Model</h2>
       <div class="task-selector">
@@ -225,42 +262,6 @@
       </div>
     </section>
 
-    <section id="stats-section" class="hidden">
-      <h2>Stats</h2>
-      <div class="stats-grid">
-        <div class="stat-card">
-          <span class="stat-label">Source FPS</span>
-          <span class="stat-value" id="stat-fps">--</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Display FPS</span>
-          <span class="stat-value" id="stat-display-fps">--</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Latency</span>
-          <span class="stat-value" id="stat-latency">--</span>
-          <span class="stat-unit">ms</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Frame</span>
-          <span class="stat-value" id="stat-frames">0</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Position</span>
-          <span class="stat-value" id="stat-position">--</span>
-          <span class="stat-unit">s</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Inference</span>
-          <span class="stat-value" id="stat-inference">--</span>
-          <span class="stat-unit">ms</span>
-        </div>
-        <div class="stat-card">
-          <span class="stat-label">Detections</span>
-          <span class="stat-value" id="stat-detections">0</span>
-        </div>
-      </div>
-    </section>
   </main>
 
   <script src="/static/app.js?v=9"></script>

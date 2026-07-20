@@ -550,6 +550,7 @@ document.getElementById('apply-engine-btn').addEventListener('click', async func
       // Restart stream with new engine
       const currentPos = parseFloat(statPosition.textContent) || 0;
       startStream(currentPos > 0 ? currentPos : undefined);
+      fetchModelList(selectedTask);
     } else {
       engineStatus.textContent = `Default: ${newEngine}`;
       setTimeout(() => { engineStatus.textContent = ''; }, 2000);

@@ -93,6 +93,15 @@ class ThreadEngine(BaseEngine):
 
     async def stop(self) -> None:
         self._running = False
+        self._pause_event.set()
+        if self._raw_queue is not None:
+            drained = 0
+            while drained < self._raw_queue.qsize() + 1:
+                try:
+                    self._raw_queue.get_nowait()
+                    drained += 1
+                except Exception:
+                    break
         if self._drain_queue is not None:
             try:
                 self._drain_queue.put(None, block=False)
@@ -109,9 +118,6 @@ class ThreadEngine(BaseEngine):
             self._capture_thread.join(timeout=3)
         if self._process_thread and self._process_thread.is_alive():
             self._process_thread.join(timeout=3)
-        if self._source is not None:
-            self._source.release()
-        self._source = None
         self._model = None
 
     async def pause(self) -> None:

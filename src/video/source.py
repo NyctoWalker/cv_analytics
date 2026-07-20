@@ -31,15 +31,20 @@ class VideoSource:
         msg = f"Cannot determine source type for: {uri}"
         raise ValueError(msg)
 
-    def open(self) -> None:
+    def open(self, backend: Optional[int] = None) -> None:
         if self._source_type == SourceType.WEBCAM:
             idx = int(self._uri) if self._uri.isdigit() else 0
             self._cap = cv2.VideoCapture(idx)
-            # let camera warm up — first few grabs often fail on MSMF
             import time
             time.sleep(0.3)
+        elif self._source_type == SourceType.FILE:
+            self._cap = cv2.VideoCapture(self._uri, backend or cv2.CAP_FFMPEG)
+            if hasattr(cv2, 'CAP_PROP_N_THREADS') and backend is None:
+                self._cap.set(cv2.CAP_PROP_N_THREADS, 1)
         else:
             self._cap = cv2.VideoCapture(self._uri)
+            if hasattr(cv2, 'CAP_PROP_N_THREADS'):
+                self._cap.set(cv2.CAP_PROP_N_THREADS, 1)
         if not self._cap or not self._cap.isOpened():
             msg = f"Failed to open video source: {self._uri}"
             raise RuntimeError(msg)

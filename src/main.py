@@ -11,6 +11,7 @@ _project_root = Path(__file__).resolve().parent.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
+from src.pipeline.stream_manager import manager
 from src.server.routes import router
 from src.server.ws import ws_router, broadcast_stats
 from src.server.models import router as models_router
@@ -29,6 +30,7 @@ async def lifespan(app: FastAPI):
         await task
     except asyncio.CancelledError:
         pass
+    await manager.stop_all()
 
 
 app = FastAPI(title="Video Analytics", lifespan=lifespan)
