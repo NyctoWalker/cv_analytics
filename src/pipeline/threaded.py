@@ -206,13 +206,17 @@ class ThreadEngine(BaseEngine):
 
             self._check_model()
 
-            with Timer() as timer:
+            inf_timer = None
+            with Timer() as frame_timer:
                 resized = resize_config.apply(frame)
                 if self._model is not None:
-                    result = loop.run_until_complete(_run_inference(self._model, self._task, resized))
+                    with Timer() as t:
+                        result = loop.run_until_complete(_run_inference(self._model, self._task, resized))
+                    inf_timer = t
                 else:
                     result = None
-            elapsed_ms = timer.elapsed_ms
+            elapsed_ms = frame_timer.elapsed_ms
+            inference_ms = inf_timer.elapsed_ms if inf_timer is not None else 0.0
 
             now = time.perf_counter()
             self._frame_times.append(now)
@@ -237,7 +241,7 @@ class ThreadEngine(BaseEngine):
             fr = FrameResult(timestamp_sec=pos, inference=result, frame_number=seq, frame=display_frame)
 
             self._latency_ms = elapsed_ms
-            self._inference_time_ms = elapsed_ms if self._model is not None else 0.0
+            self._inference_time_ms = inference_ms
             self._display_fps = display_fps
             self._fps = self._source.fps if self._source else 0.0
             self._position_sec = pos

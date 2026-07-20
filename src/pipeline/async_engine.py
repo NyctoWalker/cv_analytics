@@ -157,17 +157,20 @@ class AsyncEngine(BaseEngine):
 
                 self._check_model()
 
-                with Timer() as timer:
+                inf_timer = None
+                with Timer() as frame_timer:
                     resized = resize_config.apply(frame)
                     if self._model is not None:
-                        result = await self._model.infer(resized)
+                        with Timer() as t:
+                            result = await self._model.infer(resized)
+                            if self._task is not None and result is not None:
+                                result = await self._task.postprocess(resized, result)
+                        inf_timer = t
                     else:
                         result = None
-                    if self._task is not None and result is not None:
-                        result = await self._task.postprocess(resized, result)
-                elapsed_ms = timer.elapsed_ms
+                elapsed_ms = frame_timer.elapsed_ms
                 self._latency_ms = elapsed_ms
-                self._inference_time_ms = elapsed_ms if self._model is not None else 0.0
+                self._inference_time_ms = inf_timer.elapsed_ms if inf_timer is not None else 0.0
 
                 now = time.perf_counter()
                 self._frame_times.append(now)

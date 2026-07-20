@@ -356,10 +356,13 @@ def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
 
         frame_number += 1
 
-        with Timer() as timer:
+        inf_timer = None
+        with Timer() as frame_timer:
             resized = resize_cfg.apply(frame)
             if model is not None:
-                result = loop.run_until_complete(_run_inference(model, task, resized))
+                with Timer() as t:
+                    result = loop.run_until_complete(_run_inference(model, task, resized))
+                inf_timer = t
             else:
                 result = None
             if task is not None:
@@ -367,7 +370,8 @@ def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
             else:
                 display = resized
             ret, buf = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        elapsed_ms = timer.elapsed_ms
+        elapsed_ms = frame_timer.elapsed_ms
+        inference_ms = inf_timer.elapsed_ms if model is not None else 0.0
 
         detection_count = len(result.detections) if result and result.detections else 0
 
@@ -387,7 +391,7 @@ def _mp_worker_impl(source_uri, model_id, model_path, model_provider, task_type,
                         "frame_w": display.shape[1],
                         "frame_c": display.shape[2],
                         "latency_ms": elapsed_ms,
-                        "inference_time_ms": elapsed_ms if model is not None else 0.0,
+                        "inference_time_ms": inference_ms,
                         "position_sec": pos,
                         "source_fps": source.fps,
                         "task_type": task.task_type if task is not None else "",
